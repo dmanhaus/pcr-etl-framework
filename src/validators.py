@@ -1,10 +1,12 @@
 from src.db_connection import get_connection
+from src.logger import get_logger
+
+logger = get_logger()
 
 
 def get_row_count(table_name: str) -> int:
     """
     Return row count for a given table.
-    Example: raw.CustomerRaw
     """
     conn = get_connection()
     try:
@@ -23,7 +25,7 @@ def validate_row_match(source_table: str, target_table: str) -> bool:
     source_count = get_row_count(source_table)
     target_count = get_row_count(target_table)
 
-    print(f"Source ({source_table}): {source_count}")
-    print(f"Target ({target_table}): {target_count}")
+    logger.info(f"Source ({source_table}): {source_count}")
+    logger.info(f"Target ({target_table}): {target_count}")
 
     return source_count == target_count
