@@ -1,15 +1,24 @@
 import sys
+import uuid
+from datetime import datetime
 
 from src.project_paths import SQL_DIR
 from src.sql_runner import run_sql_file
-from src.validators import validate_row_match
+from src.validators import validate_row_match, get_row_counts
 from src.config_loader import load_pipeline_config
 from src.logger import get_logger
+from src.audit_logger import insert_pipeline_run_start, update_pipeline_run_end
 
 logger = get_logger()
 
 
 def run_pipeline(pipeline_name: str) -> None:
+    run_id = str(uuid.uuid4())[:8]
+    start_time = datetime.now()
+
+    source_count = None
+    target_count = None
+
     try:
         config = load_pipeline_config()
 
@@ -23,23 +32,52 @@ def run_pipeline(pipeline_name: str) -> None:
 
         source_table = pipeline["source_table"]
         staging_table = pipeline["staging_table"]
+        target_table = pipeline["target_table"]
 
-        logger.info(f"Starting pipeline: {pipeline_name}")
+        insert_pipeline_run_start(
+            run_id=run_id,
+            pipeline_name=pipeline_name,
+            start_time=start_time,
+            source_table=source_table,
+            target_table=target_table,
+        )
 
-        logger.info(f"Loading staging table for {pipeline_name}")
-        run_sql_file(stg_file)
+        logger.info(f"[run_id={run_id}] Starting pipeline: {pipeline_name}")
 
-        logger.info(f"Validating {source_table} -> {staging_table} row counts")
-        if not validate_row_match(source_table, staging_table):
+        logger.info(f"[run_id={run_id}] Loading staging table for {pipeline_name}")
+        run_sql_file(stg_file, run_id=run_id)
+
+        logger.info(f"[run_id={run_id}] Validating {source_table} -> {staging_table} row counts")
+        if not validate_row_match(source_table, staging_table, run_id=run_id):
+            source_count, target_count = get_row_counts(source_table, staging_table, run_id=run_id)
             raise ValueError(f"Validation failed for {pipeline_name}")
 
-        logger.info(f"Loading target table for {pipeline_name}")
-        run_sql_file(dbo_file)
+        source_count, target_count = get_row_counts(source_table, staging_table, run_id=run_id)
 
-        logger.info(f"Pipeline completed successfully: {pipeline_name}")
+        logger.info(f"[run_id={run_id}] Loading target table for {pipeline_name}")
+        run_sql_file(dbo_file, run_id=run_id)
+
+        update_pipeline_run_end(
+            run_id=run_id,
+            end_time=datetime.now(),
+            status="SUCCESS",
+            source_row_count=source_count,
+            target_row_count=target_count,
+            error_message=None,
+        )
+
+        logger.info(f"[run_id={run_id}] Pipeline completed successfully: {pipeline_name}")
 
     except Exception as e:
-        logger.exception(f"Pipeline failed: {pipeline_name}")
+        update_pipeline_run_end(
+            run_id=run_id,
+            end_time=datetime.now(),
+            status="FAILED",
+            source_row_count=source_count,
+            target_row_count=target_count,
+            error_message=str(e),
+        )
+        logger.exception(f"[run_id={run_id}] Pipeline failed: {pipeline_name}")
         raise
 
 

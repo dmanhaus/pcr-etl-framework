@@ -18,14 +18,23 @@ def get_row_count(table_name: str) -> int:
         conn.close()
 
 
-def validate_row_match(source_table: str, target_table: str) -> bool:
+def get_row_counts(source_table: str, target_table: str, run_id: str | None = None) -> tuple[int, int]:
     """
-    Compare row counts between source and target tables.
+    Return source and target row counts and log them.
     """
     source_count = get_row_count(source_table)
     target_count = get_row_count(target_table)
 
-    logger.info(f"Source ({source_table}): {source_count}")
-    logger.info(f"Target ({target_table}): {target_count}")
+    prefix = f"[run_id={run_id}] " if run_id else ""
+    logger.info(f"{prefix}Source ({source_table}): {source_count}")
+    logger.info(f"{prefix}Target ({target_table}): {target_count}")
 
+    return source_count, target_count
+
+
+def validate_row_match(source_table: str, target_table: str, run_id: str | None = None) -> bool:
+    """
+    Compare row counts between source and target tables.
+    """
+    source_count, target_count = get_row_counts(source_table, target_table, run_id=run_id)
     return source_count == target_count

@@ -6,4 +6,4 @@ SELECT
     FullName,
     City,
     LoadDate
-FROM raw.CustomerRaw;
+FROM raw.Customer;
