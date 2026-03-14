@@ -1,0 +1,9 @@
+{
+  "Customer": {
+    "source_table": "raw.CustomerRaw",
+    "staging_table": "stg.Customer",
+    "target_table": "dbo.Customer",
+    "staging_sql_file": "02_load_stg_customer.sql",
+    "target_sql_file": "03_load_dbo_customer.sql"
+  }
+}
