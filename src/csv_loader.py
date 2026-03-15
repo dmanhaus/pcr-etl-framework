@@ -43,16 +43,21 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
     try:
         cursor = conn.cursor()
 
-        cursor.execute(
-            f"""
-            IF OBJECT_ID('{schema_name}.{object_name}', 'U') IS NULL
-            BEGIN
+        if _table_exists(cursor, schema_name, object_name):
+            actual_columns = _get_table_columns(cursor, schema_name, object_name)
+            if actual_columns != target_columns:
+                raise RuntimeError(
+                    f"Raw load failed for {table_name}: existing table schema drift detected. "
+                    f"Expected columns: {target_columns}. Actual columns: {actual_columns}."
+                )
+        else:
+            cursor.execute(
+                f"""
                 CREATE TABLE {schema_name}.{object_name} (
                     {column_definitions}
                 );
-            END
-            """
-        )
+                """
+            )
 
         cursor.execute(f"TRUNCATE TABLE {schema_name}.{object_name}")
 
@@ -85,3 +90,30 @@ def _normalize_csv_value(value: str | None) -> str | None:
         return None
 
     return stripped_value
+
+
+def _table_exists(cursor, schema_name: str, object_name: str) -> bool:
+    cursor.execute(
+        """
+        SELECT 1
+        FROM INFORMATION_SCHEMA.TABLES
+        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+        """,
+        schema_name,
+        object_name,
+    )
+    return cursor.fetchone() is not None
+
+
+def _get_table_columns(cursor, schema_name: str, object_name: str) -> list[str]:
+    cursor.execute(
+        """
+        SELECT COLUMN_NAME
+        FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+        ORDER BY ORDINAL_POSITION
+        """,
+        schema_name,
+        object_name,
+    )
+    return [row[0] for row in cursor.fetchall()]
