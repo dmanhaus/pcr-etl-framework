@@ -5,6 +5,7 @@ from src.db_connection import get_connection
 from src.logger import get_logger
 
 logger = get_logger()
+BATCH_SIZE = 5000
 
 
 def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None = None) -> None:
@@ -17,19 +18,6 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
 
     if not source_file.exists():
         raise FileNotFoundError(f"Raw load failed: source file not found: {source_file}")
-
-    with open(source_file, newline="", encoding="utf-8-sig") as f:
-        reader = csv.DictReader(f, delimiter=delimiter) if has_header else None
-
-        if reader is None:
-            raise ValueError("Raw load failed: CSV loading requires has_header=True.")
-
-        rows = []
-        for row in reader:
-            rows.append(tuple(_normalize_csv_value(row.get(column)) for column in source_columns))
-
-    if not rows:
-        raise ValueError(f"Raw load failed: CSV file has no data rows to load: {source_file}")
 
     prefix = f"[run_id={run_id}] " if run_id else ""
     logger.info(f"{prefix}Preparing {table_name} for CSV load from {source_file}")
@@ -61,14 +49,40 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
 
         cursor.execute(f"TRUNCATE TABLE {schema_name}.{object_name}")
 
-        cursor.fast_executemany = True
-        cursor.executemany(
-            f"INSERT INTO {schema_name}.{object_name} ({quoted_columns}) VALUES ({placeholders})",
-            rows,
+        inserted_row_count = 0
+        insert_sql = (
+            f"INSERT INTO {schema_name}.{object_name} ({quoted_columns}) VALUES ({placeholders})"
         )
+
+        with open(source_file, newline="", encoding="utf-8-sig") as f:
+            reader = csv.DictReader(f, delimiter=delimiter) if has_header else None
+
+            if reader is None:
+                raise ValueError("Raw load failed: CSV loading requires has_header=True.")
+
+            cursor.fast_executemany = True
+            batch_rows = []
+
+            for row in reader:
+                batch_rows.append(
+                    tuple(_normalize_csv_value(row.get(column)) for column in source_columns)
+                )
+
+                if len(batch_rows) >= BATCH_SIZE:
+                    cursor.executemany(insert_sql, batch_rows)
+                    inserted_row_count += len(batch_rows)
+                    batch_rows.clear()
+
+            if batch_rows:
+                cursor.executemany(insert_sql, batch_rows)
+                inserted_row_count += len(batch_rows)
+
+        if inserted_row_count == 0:
+            raise ValueError(f"Raw load failed: CSV file has no data rows to load: {source_file}")
+
         conn.commit()
 
-        logger.info(f"{prefix}Loaded {len(rows)} rows from {source_file} into {table_name}")
+        logger.info(f"{prefix}Loaded {inserted_row_count} rows from {source_file} into {table_name}")
 
     except Exception as e:
         conn.rollback()

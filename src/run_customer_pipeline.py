@@ -4,7 +4,7 @@ from datetime import datetime
 
 from src.project_paths import SQL_DIR
 from src.sql_runner import run_sql_file
-from src.validators import validate_row_match, get_row_counts
+from src.validators import get_row_count, validate_row_match, get_row_counts
 from src.config_loader import load_pipeline_config
 from src.logger import get_logger
 from src.audit_logger import insert_pipeline_run_start, update_pipeline_run_end
@@ -29,8 +29,10 @@ def run_pipeline(pipeline_name: str) -> None:
 
         pipeline = config[pipeline_name]
         source_table = pipeline["source_table"]
-        staging_table = pipeline["staging_table"]
-        target_table = pipeline["target_table"]
+        staging_table = pipeline.get("staging_table")
+        target_table = pipeline.get("target_table")
+        staging_sql_file = pipeline.get("staging_sql_file")
+        target_sql_name = pipeline.get("target_sql_file")
 
         insert_pipeline_run_start(
             run_id=run_id,
@@ -58,8 +60,23 @@ def run_pipeline(pipeline_name: str) -> None:
                 run_id=run_id,
             )
 
-        stg_file = SQL_DIR / pipeline["staging_sql_file"]
-        target_sql_file = SQL_DIR / pipeline["target_sql_file"]
+        if not staging_sql_file:
+            source_count = get_row_count(source_table)
+            update_pipeline_run_end(
+                run_id=run_id,
+                end_time=datetime.now(),
+                status="SUCCESS",
+                source_row_count=source_count,
+                target_row_count=None,
+                error_message=None,
+            )
+            logger.info(
+                f"[run_id={run_id}] Raw load completed successfully for pipeline: {pipeline_name}"
+            )
+            return
+
+        stg_file = SQL_DIR / staging_sql_file
+        target_sql_file = SQL_DIR / target_sql_name if target_sql_name else None
 
         logger.info(f"[run_id={run_id}] Loading staging table for {pipeline_name}")
         run_sql_file(stg_file, run_id=run_id)
@@ -71,8 +88,9 @@ def run_pipeline(pipeline_name: str) -> None:
 
         source_count, target_count = get_row_counts(source_table, staging_table, run_id=run_id)
 
-        logger.info(f"[run_id={run_id}] Loading target table for {pipeline_name}")
-        run_sql_file(target_sql_file, run_id=run_id)
+        if target_sql_file is not None:
+            logger.info(f"[run_id={run_id}] Loading target table for {pipeline_name}")
+            run_sql_file(target_sql_file, run_id=run_id)
 
         update_pipeline_run_end(
             run_id=run_id,
