@@ -7,7 +7,12 @@
     "target_sql_file": "03_load_zen_customer.sql",
     "preload_profile": {
       "source_file": "C:\\PCR\\data\\inbound\\customer.csv",
-      "expected_columns": ["CustomerID", "CustomerName", "City", "LoadDate"],
+      "column_mappings": {
+        "CustomerID": "CustomerID",
+        "FullName": "FullName",
+        "City": "City",
+        "LoadDate": "LoadDate"
+      },
       "has_header": true,
       "delimiter": ","
     }

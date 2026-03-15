@@ -16,7 +16,7 @@ def profile_csv_file(profile_config: dict) -> None:
     
     if profile_config["has_header"]:
         actual_columns = rows[0]
-        expected_columns = profile_config["expected_columns"]
+        expected_columns = list(profile_config["column_mappings"].keys())
 
         missing = [col for col in expected_columns if col not in actual_columns]
 
