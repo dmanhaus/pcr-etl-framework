@@ -8,6 +8,7 @@ from src.validators import validate_row_match, get_row_counts
 from src.config_loader import load_pipeline_config
 from src.logger import get_logger
 from src.audit_logger import insert_pipeline_run_start, update_pipeline_run_end
+from src.preload_profiler import profile_csv_file
 
 logger = get_logger()
 
@@ -26,6 +27,10 @@ def run_pipeline(pipeline_name: str) -> None:
             raise ValueError(f"Pipeline '{pipeline_name}' not found in config.")
 
         pipeline = config[pipeline_name]
+
+        # Run inbound CSV pre-load checks before any staging SQL executes
+        if "preload_profile" in pipeline:
+            profile_csv_file(pipeline["preload_profile"])
 
         stg_file = SQL_DIR / pipeline["staging_sql_file"]
         dbo_file = SQL_DIR / pipeline["target_sql_file"]

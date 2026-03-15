@@ -4,6 +4,12 @@
     "staging_table": "stg.Customer",
     "target_table": "zen.Customer",
     "staging_sql_file": "02_load_stg_customer.sql",
-    "target_sql_file": "03_load_zen_customer.sql"
+    "target_sql_file": "03_load_zen_customer.sql",
+    "preload_profile": {
+      "source_file": "C:\\PCR\\data\\inbound\\customer.csv",
+      "expected_columns": ["CustomerID", "CustomerName", "City", "LoadDate"],
+      "has_header": true,
+      "delimiter": ","
+    }
   }
 }
