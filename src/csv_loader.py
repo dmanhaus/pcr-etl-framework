@@ -16,20 +16,20 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
     has_header = profile_config["has_header"]
 
     if not source_file.exists():
-        raise FileNotFoundError(f"Source file not found: {source_file}")
+        raise FileNotFoundError(f"Raw load failed: source file not found: {source_file}")
 
     with open(source_file, newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f, delimiter=delimiter) if has_header else None
 
         if reader is None:
-            raise ValueError("CSV loading requires has_header=True for the current implementation.")
+            raise ValueError("Raw load failed: CSV loading requires has_header=True.")
 
         rows = []
         for row in reader:
             rows.append(tuple((row.get(column) or "").strip() for column in source_columns))
 
     if not rows:
-        raise ValueError("CSV file has no data rows to load.")
+        raise ValueError(f"Raw load failed: CSV file has no data rows to load: {source_file}")
 
     prefix = f"[run_id={run_id}] " if run_id else ""
     logger.info(f"{prefix}Preparing {table_name} for CSV load from {source_file}")
@@ -45,14 +45,16 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
 
         cursor.execute(
             f"""
-            IF OBJECT_ID('{schema_name}.{object_name}', 'U') IS NOT NULL
-                DROP TABLE {schema_name}.{object_name};
-
-            CREATE TABLE {schema_name}.{object_name} (
-                {column_definitions}
-            );
+            IF OBJECT_ID('{schema_name}.{object_name}', 'U') IS NULL
+            BEGIN
+                CREATE TABLE {schema_name}.{object_name} (
+                    {column_definitions}
+                );
+            END
             """
         )
+
+        cursor.execute(f"TRUNCATE TABLE {schema_name}.{object_name}")
 
         cursor.fast_executemany = True
         cursor.executemany(
@@ -63,10 +65,12 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
 
         logger.info(f"{prefix}Loaded {len(rows)} rows from {source_file} into {table_name}")
 
-    except Exception:
+    except Exception as e:
         conn.rollback()
         logger.exception(f"{prefix}Failed loading CSV into {table_name}")
-        raise
+        raise RuntimeError(
+            f"Raw load failed for {table_name} from {source_file}: {e}"
+        ) from e
 
     finally:
         conn.close()

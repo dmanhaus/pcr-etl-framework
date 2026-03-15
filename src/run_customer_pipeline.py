@@ -32,19 +32,6 @@ def run_pipeline(pipeline_name: str) -> None:
         staging_table = pipeline["staging_table"]
         target_table = pipeline["target_table"]
 
-        # Run inbound CSV pre-load checks before any staging SQL executes
-        if "preload_profile" in pipeline:
-            profile_csv_file(pipeline["preload_profile"])
-            logger.info(f"[run_id={run_id}] Loading inbound CSV into {source_table}")
-            load_csv_to_table(
-                table_name=source_table,
-                profile_config=pipeline["preload_profile"],
-                run_id=run_id,
-            )
-
-        stg_file = SQL_DIR / pipeline["staging_sql_file"]
-        dbo_file = SQL_DIR / pipeline["target_sql_file"]
-
         insert_pipeline_run_start(
             run_id=run_id,
             pipeline_name=pipeline_name,
@@ -54,6 +41,25 @@ def run_pipeline(pipeline_name: str) -> None:
         )
 
         logger.info(f"[run_id={run_id}] Starting pipeline: {pipeline_name}")
+
+        # Run inbound CSV pre-load checks before any staging SQL executes
+        if "preload_profile" in pipeline:
+            logger.info(f"[run_id={run_id}] Running pre-load profile for {pipeline_name}")
+            profile_result = profile_csv_file(pipeline["preload_profile"], run_id=run_id)
+            logger.info(
+                f"[run_id={run_id}] Pre-load profile complete: "
+                f"rows={profile_result['row_count']}, "
+                f"malformed_rows={profile_result['malformed_row_count']}"
+            )
+            logger.info(f"[run_id={run_id}] Loading inbound CSV into {source_table}")
+            load_csv_to_table(
+                table_name=source_table,
+                profile_config=pipeline["preload_profile"],
+                run_id=run_id,
+            )
+
+        stg_file = SQL_DIR / pipeline["staging_sql_file"]
+        target_sql_file = SQL_DIR / pipeline["target_sql_file"]
 
         logger.info(f"[run_id={run_id}] Loading staging table for {pipeline_name}")
         run_sql_file(stg_file, run_id=run_id)
@@ -66,7 +72,7 @@ def run_pipeline(pipeline_name: str) -> None:
         source_count, target_count = get_row_counts(source_table, staging_table, run_id=run_id)
 
         logger.info(f"[run_id={run_id}] Loading target table for {pipeline_name}")
-        run_sql_file(dbo_file, run_id=run_id)
+        run_sql_file(target_sql_file, run_id=run_id)
 
         update_pipeline_run_end(
             run_id=run_id,
@@ -94,7 +100,12 @@ def run_pipeline(pipeline_name: str) -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        raise ValueError("Please provide a pipeline name. Example: python -m src.run_customer_pipeline Customer")
+        raise ValueError(
+            "Please provide a pipeline name. Example: python -m src.run_customer_pipeline Customer"
+        )
 
     pipeline_name = sys.argv[1]
-    run_pipeline(pipeline_name)
+    try:
+        run_pipeline(pipeline_name)
+    except Exception as e:
+        raise SystemExit(str(e))

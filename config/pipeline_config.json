@@ -13,6 +13,9 @@
         "City": "City",
         "LoadDate": "LoadDate"
       },
+      "required_columns": ["CustomerID", "FullName", "City", "LoadDate"],
+      "required_non_null_columns": ["CustomerID", "FullName", "LoadDate"],
+      "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
     }
