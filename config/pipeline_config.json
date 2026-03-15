@@ -19,5 +19,26 @@
       "has_header": true,
       "delimiter": ","
     }
+  },
+  "Vendor": {
+    "source_table": "raw.Vendor",
+    "staging_table": "stg.Vendor",
+    "target_table": "zen.Vendor",
+    "staging_sql_file": "12_load_stg_vendor.sql",
+    "target_sql_file": "13_load_zen_vendor.sql",
+    "preload_profile": {
+      "source_file": "C:\\PCR\\data\\inbound\\vendor.csv",
+      "column_mappings": {
+        "VendorID": "VendorID",
+        "VendorName": "VendorName",
+        "City": "City",
+        "LoadDate": "LoadDate"
+      },
+      "required_columns": ["VendorID", "VendorName", "City", "LoadDate"],
+      "required_non_null_columns": ["VendorID", "VendorName", "LoadDate"],
+      "max_malformed_rows": 0,
+      "has_header": true,
+      "delimiter": ","
+    }
   }
 }
