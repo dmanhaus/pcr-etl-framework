@@ -101,7 +101,7 @@ def run_pipeline(pipeline_name: str) -> None:
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         raise ValueError(
-            "Please provide a pipeline name. Example: python -m src.run_customer_pipeline Customer"
+            "Please provide a pipeline name. Example: python -m src.run_customer_pipeline <PipelineName>"
         )
 
     pipeline_name = sys.argv[1]

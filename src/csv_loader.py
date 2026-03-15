@@ -26,7 +26,7 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
 
         rows = []
         for row in reader:
-            rows.append(tuple((row.get(column) or "").strip() for column in source_columns))
+            rows.append(tuple(_normalize_csv_value(row.get(column)) for column in source_columns))
 
     if not rows:
         raise ValueError(f"Raw load failed: CSV file has no data rows to load: {source_file}")
@@ -74,3 +74,14 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
 
     finally:
         conn.close()
+
+
+def _normalize_csv_value(value: str | None) -> str | None:
+    if value is None:
+        return None
+
+    stripped_value = value.strip()
+    if stripped_value == "":
+        return None
+
+    return stripped_value
