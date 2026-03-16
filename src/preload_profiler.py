@@ -1,6 +1,7 @@
 import csv
 from pathlib import Path
 
+from src.csv_row_repair import iter_repaired_csv_rows
 from src.logger import get_logger
 
 logger = get_logger()
@@ -14,6 +15,7 @@ def profile_csv_file(profile_config: dict, run_id: str | None = None) -> dict:
     required_columns = profile_config.get("required_columns", list(column_mappings.keys()))
     required_non_null_columns = profile_config.get("required_non_null_columns", [])
     max_malformed_rows = profile_config.get("max_malformed_rows", 0)
+    row_repair_strategy = profile_config.get("row_repair_strategy")
     prefix = f"[run_id={run_id}] " if run_id else ""
 
     if not source_file.exists():
@@ -55,18 +57,17 @@ def profile_csv_file(profile_config: dict, run_id: str | None = None) -> dict:
         data_row_count = 0
         malformed_row_count = 0
 
-        for row in reader:
-            if not any((value or "").strip() for value in row):
-                continue
-
-            if len(row) != expected_column_count:
+        for _, repaired_row in iter_repaired_csv_rows(
+            reader, expected_column_count, row_repair_strategy
+        ):
+            if repaired_row is None:
                 malformed_row_count += 1
                 continue
 
             data_row_count += 1
 
             for column, index in required_indexes.items():
-                if not (row[index] or "").strip():
+                if not (repaired_row[index] or "").strip():
                     blank_required_counts[column] += 1
 
     if data_row_count == 0:

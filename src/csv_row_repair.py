@@ -1,0 +1,353 @@
+def repair_csv_row(
+    row: list[str], expected_column_count: int, repair_strategy: str | None = None
+) -> list[str] | None:
+    repaired_row, _ = repair_csv_row_with_next(
+        row=row,
+        expected_column_count=expected_column_count,
+        repair_strategy=repair_strategy,
+        next_row=None,
+    )
+    return repaired_row
+
+
+def repair_csv_row_with_next(
+    row: list[str],
+    expected_column_count: int,
+    repair_strategy: str | None = None,
+    next_row: list[str] | None = None,
+) -> tuple[list[str] | None, bool]:
+    if len(row) == expected_column_count:
+        return row, False
+
+    if repair_strategy == "pomessage_comment_merge":
+        return _repair_pomessage_comment_row(row, expected_column_count), False
+    if repair_strategy == "poitemven_item_desc_merge":
+        return _repair_poitemven_item_desc_row(row, expected_column_count), False
+    if repair_strategy == "poaocdtl_match_detail_merge":
+        return _repair_poaocdtl_match_detail_row(row, expected_column_count), False
+    if repair_strategy == "itemmast_description_split":
+        return _repair_itemmast_description_row(row, expected_column_count), False
+    if repair_strategy == "maaocdtl_detail_split":
+        return _repair_maaocdtl_detail_row(row, expected_column_count), False
+    if repair_strategy == "porecline_description_merge":
+        return _repair_porecline_description_row(row, expected_column_count), False
+    if repair_strategy == "mainvdtl_description_stitch":
+        return _repair_mainvdtl_description_row(row, expected_column_count, next_row)
+
+    return None, False
+
+
+def iter_repaired_csv_rows(
+    reader, expected_column_count: int, repair_strategy: str | None = None
+):
+    physical_row_number = 1
+    pending_row = None
+    pending_row_number = None
+
+    while True:
+        if pending_row is not None:
+            row = pending_row
+            row_number = pending_row_number
+            pending_row = None
+            pending_row_number = None
+        else:
+            try:
+                row = next(reader)
+            except StopIteration:
+                break
+            physical_row_number += 1
+            row_number = physical_row_number
+
+        if not any((value or "").strip() for value in row):
+            continue
+
+        try:
+            next_row = next(reader)
+        except StopIteration:
+            next_row = None
+            next_row_number = None
+        else:
+            physical_row_number += 1
+            next_row_number = physical_row_number
+
+        repaired_row, consumed_next_row = repair_csv_row_with_next(
+            row=row,
+            expected_column_count=expected_column_count,
+            repair_strategy=repair_strategy,
+            next_row=next_row,
+        )
+
+        if next_row is not None and not consumed_next_row:
+            pending_row = next_row
+            pending_row_number = next_row_number
+
+        yield row_number, repaired_row
+
+
+def _repair_pomessage_comment_row(
+    row: list[str], expected_column_count: int
+) -> list[str] | None:
+    if len(row) != expected_column_count + 1:
+        return None
+
+    comment_merge_index = 19
+    repaired_comment = ",".join([row[comment_merge_index], row[comment_merge_index + 1]])
+    repaired_row = (
+        row[:comment_merge_index]
+        + [repaired_comment]
+        + row[comment_merge_index + 2 :]
+    )
+
+    if len(repaired_row) != expected_column_count:
+        return None
+
+    return repaired_row
+
+
+def _repair_poitemven_item_desc_row(
+    row: list[str], expected_column_count: int
+) -> list[str] | None:
+    if len(row) == expected_column_count - 1:
+        comma_positions = [index for index, value in enumerate(row) if "," in value]
+        if len(comma_positions) != 1 or comma_positions[0] not in (3, 4):
+            return None
+
+        split_index = comma_positions[0]
+        left_value, right_value = row[split_index].split(",", 1)
+        repaired_row = row[:split_index] + [left_value, right_value] + row[split_index + 1 :]
+        return repaired_row if len(repaired_row) == expected_column_count else None
+
+    if len(row) > expected_column_count:
+        tail_column_count = 12
+        if len(row) < 4 + 1 + tail_column_count:
+            return None
+
+        desc_parts = row[4 : len(row) - tail_column_count]
+        repaired_row = row[:4] + [",".join(desc_parts)] + row[len(row) - tail_column_count :]
+        return repaired_row if len(repaired_row) == expected_column_count else None
+
+    return None
+
+
+def _repair_poaocdtl_match_detail_row(
+    row: list[str], expected_column_count: int
+) -> list[str] | None:
+    if len(row) != expected_column_count - 1:
+        return None
+
+    merged_field_index = 29
+    if row[merged_field_index].count(",") != 1:
+        return None
+
+    left_value, right_value = row[merged_field_index].rsplit(",", 1)
+    repaired_row = row[:merged_field_index] + [left_value, right_value] + row[merged_field_index + 1 :]
+    return repaired_row if len(repaired_row) == expected_column_count else None
+
+
+def _repair_itemmast_description_row(
+    row: list[str], expected_column_count: int
+) -> list[str] | None:
+    merged_field_index = 2
+    merged_value = row[merged_field_index]
+
+    if len(row) == expected_column_count - 1 and merged_value.count(",") == 1:
+        left_value, right_value = merged_value.split(",", 1)
+        repaired_row = row[:merged_field_index] + [left_value, right_value] + row[merged_field_index + 1 :]
+        return repaired_row if len(repaired_row) == expected_column_count else None
+
+    if len(row) == expected_column_count - 2 and merged_value.count(",") == 2:
+        first_value, second_value, third_value = merged_value.split(",", 2)
+        repaired_row = (
+            row[:merged_field_index]
+            + [first_value, second_value, third_value]
+            + row[merged_field_index + 1 :]
+        )
+        return repaired_row if len(repaired_row) == expected_column_count else None
+
+    return None
+
+
+def _repair_maaocdtl_detail_row(
+    row: list[str], expected_column_count: int
+) -> list[str] | None:
+    if len(row) != expected_column_count - 3:
+        return None
+
+    detail_index = 11
+    tail_index = 59
+
+    if row[detail_index].count(",") != 2 or row[tail_index].count(",") != 1:
+        return None
+
+    first_value, second_value, third_value = row[detail_index].split(",", 2)
+    fourth_value, fifth_value = row[tail_index].split(",", 1)
+
+    repaired_row = (
+        row[:detail_index]
+        + [first_value, second_value, third_value]
+        + row[detail_index + 1 : tail_index]
+        + [fourth_value, fifth_value]
+        + row[tail_index + 1 :]
+    )
+
+    return repaired_row if len(repaired_row) == expected_column_count else None
+
+
+def _repair_porecline_description_row(
+    row: list[str], expected_column_count: int
+) -> list[str] | None:
+    if len(row) == expected_column_count - 1:
+        if "," in row[10]:
+            left_value, right_value = row[10].rsplit(",", 1)
+            repaired_row = row[:10] + [left_value, right_value] + row[11:]
+            if len(repaired_row) == expected_column_count:
+                return repaired_row
+
+        if "," in row[12]:
+            left_value, right_value = row[12].rsplit(",", 1)
+            repaired_row = row[:12] + [left_value, right_value] + row[13:]
+            if len(repaired_row) == expected_column_count:
+                return repaired_row
+
+    if len(row) == expected_column_count + 1:
+        repaired_row = row[:10] + [",".join(row[10:12])] + row[12:]
+        if len(repaired_row) == expected_column_count:
+            return repaired_row
+
+    if len(row) == expected_column_count + 2:
+        repaired_row = row[:10] + [",".join(row[10:13])] + row[13:]
+        if len(repaired_row) == expected_column_count:
+            return repaired_row
+
+    if len(row) == expected_column_count + 3:
+        repaired_row = row[:10] + [",".join(row[10:14])] + row[14:]
+        if len(repaired_row) == expected_column_count:
+            return repaired_row
+
+    if len(row) == expected_column_count - 2 and "," in row[10] and "," in row[11]:
+        description_value, item_type = row[10].rsplit(",", 1)
+        ven_item, location = row[11].rsplit(",", 1)
+        repaired_row = row[:10] + [description_value, item_type, ven_item, location] + row[12:]
+        if len(repaired_row) == expected_column_count:
+            return repaired_row
+
+    if len(row) == expected_column_count - 6 and "," in row[9] and row[41].count(",") == 5:
+        item_value, description_part = row[9].split(",", 1)
+        tail_values = row[41].split(",")
+        if len(tail_values) != 6:
+            return None
+
+        if "," in row[12]:
+            ven_item, location = row[12].rsplit(",", 1)
+            description_value = f"{description_part},{row[10]}"
+            repaired_row = (
+                row[:9]
+                + [item_value, description_value, row[11], ven_item, location]
+                + row[13:41]
+                + tail_values
+                + row[42:]
+            )
+            if len(repaired_row) == expected_column_count:
+                return repaired_row
+
+        repaired_row = (
+            row[:9]
+            + [item_value, description_part, row[10], row[11]]
+            + row[12:41]
+            + tail_values
+            + row[42:]
+        )
+        if len(repaired_row) == expected_column_count:
+            return repaired_row
+
+    if len(row) == expected_column_count - 7 and "," in row[9] and "," in row[11] and row[40].count(",") == 5:
+        item_value, description_value = row[9].split(",", 1)
+        ven_item, location = row[11].rsplit(",", 1)
+        tail_values = row[40].split(",")
+        if len(tail_values) != 6:
+            return None
+
+        repaired_row = (
+            row[:9]
+            + [item_value, description_value, row[10], ven_item, location]
+            + row[12:40]
+            + tail_values
+            + row[41:]
+        )
+        if len(repaired_row) == expected_column_count:
+            return repaired_row
+
+    return None
+
+
+def _repair_mainvdtl_description_row(
+    row: list[str], expected_column_count: int, next_row: list[str] | None = None
+) -> tuple[list[str] | None, bool]:
+    if len(row) == expected_column_count - 3 and row[12].count(",") >= 3:
+        item_desc, matched_qty, match_unit_cost, vpri_uom = row[12].rsplit(",", 3)
+        repaired_row = (
+            row[:12] + [item_desc, matched_qty, match_unit_cost, vpri_uom] + row[13:]
+        )
+        if len(repaired_row) == expected_column_count:
+            return repaired_row, False
+
+    if len(row) == expected_column_count - 3 and "," in row[10] and ",," in row[26]:
+        item_value, ven_item = row[10].split(",", 1)
+        match_detail_key, location = row[26].split(",,", 1)
+        repaired_row = (
+            row[:10]
+            + [item_value, ven_item]
+            + row[11:26]
+            + [match_detail_key, "", location]
+            + row[27:]
+        )
+        if len(repaired_row) == expected_column_count:
+            return repaired_row, False
+
+    if len(row) == expected_column_count - 6 and "," in row[10] and row[11].count(",") >= 3 and ",," in row[23]:
+        item_value, ven_item = row[10].split(",", 1)
+        item_desc, matched_qty, match_unit_cost, vpri_uom = row[11].rsplit(",", 3)
+        match_detail_key, location = row[23].split(",,", 1)
+        repaired_row = (
+            row[:10]
+            + [item_value, ven_item, item_desc, matched_qty, match_unit_cost, vpri_uom]
+            + row[12:23]
+            + [match_detail_key, "", location]
+            + row[24:]
+        )
+        if len(repaired_row) == expected_column_count:
+            return repaired_row, False
+
+    if len(row) == expected_column_count - 1 and "," in row[11]:
+        ven_item, item_desc = row[11].split(",", 1)
+        repaired_row = row[:11] + [ven_item, item_desc] + row[12:]
+        if len(repaired_row) == expected_column_count:
+            return repaired_row, False
+
+    if len(row) == expected_column_count - 2 and row[13].startswith(",") and row[13].count(",") == 3:
+        _, matched_qty, match_unit_cost, vpri_uom = row[13].split(",", 3)
+        repaired_row = row[:13] + [matched_qty, match_unit_cost, vpri_uom] + row[14:]
+        if len(repaired_row) == expected_column_count:
+            return repaired_row, False
+
+    if len(row) == expected_column_count + 1:
+        repaired_row = row[:12] + [",".join(row[12:14])] + row[14:]
+        if len(repaired_row) == expected_column_count:
+            return repaired_row, False
+
+    if len(row) == expected_column_count + 2:
+        repaired_row = row[:12] + [",".join(row[12:15])] + row[15:]
+        if len(repaired_row) == expected_column_count:
+            return repaired_row, False
+
+    if len(row) == expected_column_count + 3:
+        repaired_row = row[:12] + [",".join(row[12:16])] + row[16:]
+        if len(repaired_row) == expected_column_count:
+            return repaired_row, False
+
+    if len(row) == 13 and next_row is not None and len(next_row) == 76:
+        repaired_row = row[:12] + [f"{row[12]},{next_row[0]}"] + next_row[1:]
+        if len(repaired_row) == expected_column_count:
+            return repaired_row, True
+
+    return None, False
