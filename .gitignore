@@ -5,6 +5,8 @@ __pycache__/
 *.pyd
 *.egg-info/
 .venv/
+.pytest_cache/
+pytest-cache-files-*/
 
 # Jupyter
 .ipynb_checkpoints/
@@ -18,6 +20,8 @@ __pycache__/
 # Logs
 logs/*
 !logs/.gitkeep
+tmp/*
+!tmp/.gitkeep
 
 # OS / editor
 .DS_Store
