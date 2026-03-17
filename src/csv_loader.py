@@ -30,6 +30,8 @@ BCP_EXE_CANDIDATES = [
     Path(r"C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\170\Tools\Binn\bcp.exe"),
     Path(r"C:\Program Files\Microsoft SQL Server\Client SDK\ODBC\180\Tools\Binn\bcp.exe"),
 ]
+BCP_FILE_ENCODING = "utf-8"
+BCP_ROW_TERMINATOR = "\r\n"
 
 
 def _resolve_bcp_executable() -> str:
@@ -99,8 +101,6 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
     column_definitions = ", ".join(f"[{column}] NVARCHAR(4000) NULL" for column in target_columns)
     placeholders = ", ".join("?" for _ in insert_columns)
     schema_name, object_name = table_name.split(".", maxsplit=1)
-    load_timestamp = datetime.now()
-
     conn = get_connection()
     try:
         cursor = conn.cursor()
@@ -135,6 +135,7 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
         conn.commit()
 
         for input_file in input_files:
+            load_timestamp = datetime.now()
             inserted_count, malformed_count = _load_chunk_with_bcp(
                 cursor=cursor,
                 table_name=table_name,
@@ -226,7 +227,7 @@ def _load_chunk_with_bcp(
 
         with NamedTemporaryFile(
             mode="w",
-            encoding="utf-8",
+            encoding=BCP_FILE_ENCODING,
             newline="",
             suffix=".txt",
             delete=False,
@@ -253,7 +254,7 @@ def _load_chunk_with_bcp(
                         for column in source_columns
                     ]
                     values.extend([load_timestamp_text, source_file_string])
-                    bulk_file.write(BCP_FIELD_TERMINATOR.join(values) + "\n")
+                    bulk_file.write(BCP_FIELD_TERMINATOR.join(values) + BCP_ROW_TERMINATOR)
                     row_count += 1
             finally:
                 bulk_file.flush()
@@ -270,7 +271,26 @@ def _load_chunk_with_bcp(
         )
         bcp_started_at = datetime.now()
         try:
+            max_auto_id_before_load = _get_table_max_auto_id(cursor, table_name)
             diagnostics = _run_bcp_load(table_name, bulk_file_path, prefix)
+            inserted_row_count = _get_loaded_chunk_row_count(
+                cursor=cursor,
+                table_name=table_name,
+                max_auto_id_before_load=max_auto_id_before_load,
+            )
+            if inserted_row_count != row_count:
+                _delete_loaded_chunk_rows(
+                    cursor=cursor,
+                    table_name=table_name,
+                    max_auto_id_before_load=max_auto_id_before_load,
+                )
+                raise BcpLoadError(
+                    (
+                        f"{prefix}BCP load row-count mismatch for {table_name}: "
+                        f"expected {row_count}, inserted {inserted_row_count}"
+                    ),
+                    diagnostics=diagnostics,
+                )
             bcp_finished_at = datetime.now()
             insert_load_execution_log(
                 run_id=run_id,
@@ -395,13 +415,8 @@ def _run_bcp_load(table_name: str, bulk_file_path: Path, prefix: str) -> dict[st
         password,
         "-l",
         "15",
-        "-c",
         "-C",
         "65001",
-        "-t",
-        BCP_FIELD_TERMINATOR,
-        "-r",
-        "\n",
         "-q",
         "-b",
         str(BCP_BATCH_SIZE),
@@ -433,6 +448,19 @@ def _run_bcp_load(table_name: str, bulk_file_path: Path, prefix: str) -> dict[st
     error_file_path = Path(error_file.name)
     error_file.close()
     command.extend(["-e", str(error_file_path)])
+
+    format_file = NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        newline="",
+        suffix=".fmt",
+        delete=False,
+        dir=PROJECT_ROOT / "tmp",
+    )
+    format_file_path = Path(format_file.name)
+    format_file.write(_build_raw_bcp_format_text(table_name))
+    format_file.close()
+    command.extend(["-f", str(format_file_path)])
 
     try:
         try:
@@ -476,8 +504,81 @@ def _run_bcp_load(table_name: str, bulk_file_path: Path, prefix: str) -> dict[st
     finally:
         if error_file_path.exists():
             os.remove(error_file_path)
+        if format_file_path.exists():
+            os.remove(format_file_path)
 
     return diagnostics
+
+
+def _build_raw_bcp_format_text(table_name: str) -> str:
+    column_specs = []
+    schema_name, object_name = table_name.split(".", maxsplit=1)
+    raw_columns = _get_non_identity_raw_columns(schema_name, object_name)
+
+    for index, column_name in enumerate(raw_columns, start=1):
+        if index == len(raw_columns):
+            terminator = BCP_ROW_TERMINATOR
+        else:
+            terminator = BCP_FIELD_TERMINATOR
+        host_length = 255 if column_name == "SFileName" else 4000
+        column_specs.append(
+            _render_bcp_format_line(
+                field_order=index,
+                host_length=host_length,
+                terminator=terminator,
+                server_order=index,
+                column_name=column_name,
+            )
+        )
+
+    return "\n".join(["14.0", str(len(column_specs)), *column_specs]) + "\n"
+
+
+def _get_non_identity_raw_columns(schema_name: str, object_name: str) -> list[str]:
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT COLUMN_NAME
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+            ORDER BY ORDINAL_POSITION
+            """,
+            schema_name,
+            object_name,
+        )
+        return [row[0] for row in cursor.fetchall() if row[0] != "AutoId"]
+    finally:
+        conn.close()
+
+
+def _render_bcp_format_line(
+    field_order: int,
+    host_length: int,
+    terminator: str,
+    server_order: int,
+    column_name: str,
+) -> str:
+    return (
+        f"{field_order} SQLCHAR 0 {host_length} "
+        f"\"{_escape_bcp_format_terminator(terminator)}\" "
+        f"{server_order} {column_name} SQL_Latin1_General_CP1_CI_AS"
+    )
+
+
+def _escape_bcp_format_terminator(terminator: str) -> str:
+    escaped_chars: list[str] = []
+    for char in terminator:
+        if char == "\r":
+            escaped_chars.append("\\r")
+        elif char == "\n":
+            escaped_chars.append("\\n")
+        elif char == "\\":
+            escaped_chars.append("\\\\")
+        else:
+            escaped_chars.append(char)
+    return "".join(escaped_chars)
 
 
 def _parse_bcp_error_file(error_file_path: Path) -> dict[str, object]:
@@ -548,7 +649,7 @@ def _load_chunk_with_pyodbc(
     source_file_string: str,
     run_id: str | None,
     detail_message: str,
-) -> None:
+    ) -> None:
     insert_columns = target_columns + ["LoadDate", "SFileName"]
     quoted_columns = ", ".join(f"[{column}]" for column in insert_columns)
     placeholders = ", ".join("?" for _ in insert_columns)
@@ -559,9 +660,9 @@ def _load_chunk_with_pyodbc(
     started_at = datetime.now()
     cursor.fast_executemany = True
 
-    with open(bulk_file_path, encoding="utf-8", newline="") as bulk_file:
+    with open(bulk_file_path, encoding=BCP_FILE_ENCODING, newline="") as bulk_file:
         for line in bulk_file:
-            line = line.rstrip("\n")
+            line = line.rstrip("\r\n")
             batch_rows.append(tuple(line.split(BCP_FIELD_TERMINATOR)))
             if len(batch_rows) >= PYODBC_FALLBACK_BATCH_SIZE:
                 cursor.executemany(insert_sql, batch_rows)
@@ -589,6 +690,43 @@ def _load_chunk_with_pyodbc(
         duration_ms=int((finished_at - started_at).total_seconds() * 1000),
         detail_message=detail_message,
     )
+
+
+def _get_loaded_chunk_row_count(
+    cursor,
+    table_name: str,
+    max_auto_id_before_load: int,
+) -> int:
+    cursor.execute(
+        f"""
+        SELECT COUNT(*)
+        FROM {table_name}
+        WHERE [AutoId] > ?
+        """,
+        max_auto_id_before_load,
+    )
+    result = cursor.fetchone()
+    return int(result[0]) if result else 0
+
+
+def _delete_loaded_chunk_rows(
+    cursor,
+    table_name: str,
+    max_auto_id_before_load: int,
+) -> None:
+    cursor.execute(
+        f"""
+        DELETE FROM {table_name}
+        WHERE [AutoId] > ?
+        """,
+        max_auto_id_before_load,
+    )
+
+
+def _get_table_max_auto_id(cursor, table_name: str) -> int:
+    cursor.execute(f"SELECT ISNULL(MAX([AutoId]), 0) FROM {table_name}")
+    result = cursor.fetchone()
+    return int(result[0]) if result else 0
 
 
 def _normalize_loaded_raw_columns(
