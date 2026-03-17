@@ -1,7 +1,10 @@
 import csv
+import json
 import os
+import re
 import shutil
 import subprocess
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -20,6 +23,7 @@ BCP_BATCH_SIZE = 50000
 BCP_PACKET_SIZE = 65535
 BCP_MIN_ROW_COUNT = 1000
 BCP_TIMEOUT_SECONDS = 300
+BCP_ERROR_SAMPLE_LIMIT = 5
 PYODBC_FALLBACK_BATCH_SIZE = 5000
 BCP_DISABLED_REASON: str | None = None
 BCP_EXE_CANDIDATES = [
@@ -283,6 +287,8 @@ def _load_chunk_with_bcp(
                 executable_path=str(diagnostics["executable_path"]),
                 exit_code=int(diagnostics["exit_code"]),
                 detail_message="BCP chunk load completed successfully.",
+                bcp_error_row_count=_safe_int(diagnostics.get("error_row_count")),
+                bcp_error_summary=_safe_text(diagnostics.get("error_summary_json")),
                 stdout_text=str(diagnostics["stdout_text"]),
                 stderr_text=str(diagnostics["stderr_text"]),
             )
@@ -305,6 +311,8 @@ def _load_chunk_with_bcp(
                 executable_path=str(diagnostics["executable_path"]),
                 exit_code=_safe_int(diagnostics.get("exit_code")),
                 detail_message=str(exc),
+                bcp_error_row_count=_safe_int(diagnostics.get("error_row_count")),
+                bcp_error_summary=_safe_text(diagnostics.get("error_summary_json")),
                 stdout_text=_safe_text(diagnostics.get("stdout_text")),
                 stderr_text=_safe_text(diagnostics.get("stderr_text")),
             )
@@ -357,7 +365,7 @@ def _normalize_bcp_value(value: str | None) -> str:
     return cleaned
 
 
-def _run_bcp_load(table_name: str, bulk_file_path: Path, prefix: str) -> None:
+def _run_bcp_load(table_name: str, bulk_file_path: Path, prefix: str) -> dict[str, object]:
     settings = get_connection_settings()
     bcp_executable = _resolve_bcp_executable()
     server = settings["server"] or ""
@@ -410,38 +418,125 @@ def _run_bcp_load(table_name: str, bulk_file_path: Path, prefix: str) -> None:
         "exit_code": None,
         "stdout_text": "",
         "stderr_text": "",
+        "error_row_count": None,
+        "error_summary_json": None,
     }
 
+    error_file = NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        newline="",
+        suffix=".err",
+        delete=False,
+        dir=PROJECT_ROOT / "tmp",
+    )
+    error_file_path = Path(error_file.name)
+    error_file.close()
+    command.extend(["-e", str(error_file_path)])
+
     try:
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=BCP_TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired as exc:
-        diagnostics["stdout_text"] = exc.stdout or ""
-        diagnostics["stderr_text"] = exc.stderr or ""
-        raise BcpLoadError(
-            f"{prefix}BCP load timed out for {table_name} after {BCP_TIMEOUT_SECONDS} seconds"
-            ,
-            diagnostics=diagnostics,
-        ) from exc
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=BCP_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired as exc:
+            diagnostics["stdout_text"] = exc.stdout or ""
+            diagnostics["stderr_text"] = exc.stderr or ""
+            error_summary = _parse_bcp_error_file(error_file_path)
+            diagnostics["error_row_count"] = error_summary["error_row_count"]
+            diagnostics["error_summary_json"] = json.dumps(error_summary)
+            raise BcpLoadError(
+                f"{prefix}BCP load timed out for {table_name} after {BCP_TIMEOUT_SECONDS} seconds",
+                diagnostics=diagnostics,
+            ) from exc
 
-    diagnostics["exit_code"] = result.returncode
-    diagnostics["stdout_text"] = result.stdout or ""
-    diagnostics["stderr_text"] = result.stderr or ""
+        diagnostics["exit_code"] = result.returncode
+        diagnostics["stdout_text"] = result.stdout or ""
+        diagnostics["stderr_text"] = result.stderr or ""
+        error_summary = _parse_bcp_error_file(error_file_path)
+        diagnostics["error_row_count"] = error_summary["error_row_count"]
+        diagnostics["error_summary_json"] = json.dumps(error_summary)
 
-    if result.returncode != 0:
-        stderr = (result.stderr or "").strip()
-        stdout = (result.stdout or "").strip()
-        detail = stderr or stdout or "Unknown bcp error"
-        raise BcpLoadError(
-            f"{prefix}BCP load failed for {table_name}: {detail}",
-            diagnostics=diagnostics,
-        )
+        if result.returncode != 0:
+            stderr = (result.stderr or "").strip()
+            stdout = (result.stdout or "").strip()
+            detail = stderr or stdout or "Unknown bcp error"
+            if error_summary["error_row_count"]:
+                detail = (
+                    f"{detail} | parsed_bcp_errors={error_summary['error_row_count']} "
+                    f"| sample_messages={'; '.join(error_summary['sample_messages'])}"
+                )
+            raise BcpLoadError(
+                f"{prefix}BCP load failed for {table_name}: {detail}",
+                diagnostics=diagnostics,
+            )
+    finally:
+        if error_file_path.exists():
+            os.remove(error_file_path)
 
     return diagnostics
+
+
+def _parse_bcp_error_file(error_file_path: Path) -> dict[str, object]:
+    if not error_file_path.exists():
+        return _empty_bcp_error_summary()
+
+    raw_text = error_file_path.read_text(encoding="utf-8", errors="replace").strip()
+    if not raw_text:
+        return _empty_bcp_error_summary()
+
+    lines = [line.strip() for line in raw_text.splitlines() if line.strip()]
+    row_numbers = []
+    column_names = []
+    normalized_messages = []
+
+    for line in lines:
+        row_match = re.search(r"row\s+(\d+)", line, flags=re.IGNORECASE)
+        if row_match:
+            row_numbers.append(int(row_match.group(1)))
+
+        column_match = re.search(r"column\s+([^\s,:;]+)", line, flags=re.IGNORECASE)
+        if column_match:
+            column_names.append(column_match.group(1))
+
+        normalized_messages.append(_normalize_bcp_error_message(line))
+
+    unique_rows = sorted(set(row_numbers))
+    message_counts = Counter(normalized_messages)
+    top_messages = [
+        {"message": message, "count": count}
+        for message, count in message_counts.most_common(BCP_ERROR_SAMPLE_LIMIT)
+    ]
+
+    return {
+        "error_line_count": len(lines),
+        "error_row_count": len(unique_rows) if unique_rows else len(lines),
+        "sample_row_numbers": unique_rows[:BCP_ERROR_SAMPLE_LIMIT],
+        "sample_column_names": sorted(set(column_names))[:BCP_ERROR_SAMPLE_LIMIT],
+        "sample_messages": [item["message"] for item in top_messages],
+        "top_messages": top_messages,
+    }
+
+
+def _normalize_bcp_error_message(line: str) -> str:
+    normalized = re.sub(r"\brow\s+\d+\b", "row <n>", line, flags=re.IGNORECASE)
+    normalized = re.sub(r"\bline\s+\d+\b", "line <n>", normalized, flags=re.IGNORECASE)
+    normalized = re.sub(r"\b\d+\b", "<n>", normalized)
+    return normalized
+
+
+def _empty_bcp_error_summary() -> dict[str, object]:
+    return {
+        "error_line_count": 0,
+        "error_row_count": 0,
+        "sample_row_numbers": [],
+        "sample_column_names": [],
+        "sample_messages": [],
+        "top_messages": [],
+    }
 
 
 def _load_chunk_with_pyodbc(

@@ -17,6 +17,8 @@ CREATE TABLE audit.LoadExecutionLog (
     ExecutablePath VARCHAR(4000) NULL,
     ExitCode INT NULL,
     DetailMessage NVARCHAR(4000) NULL,
+    BcpErrorRowCount INT NULL,
+    BcpErrorSummary NVARCHAR(4000) NULL,
     StdOut NVARCHAR(4000) NULL,
     StdErr NVARCHAR(4000) NULL
 );

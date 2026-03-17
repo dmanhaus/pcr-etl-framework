@@ -1,14 +1,22 @@
 import argparse
 import csv
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from src.schema_inference import compare_review_artifacts, infer_column_schema
+from src.schema_inference import (
+    compare_review_artifacts,
+    infer_column_schema,
+    initialize_review_artifact,
+)
 
 SNIFFER_SAMPLE_BYTES = 16384
 ENCODING_CANDIDATES = ["utf-8-sig", "utf-8", "cp1252", "latin-1"]
 SNIFFER_DELIMITERS = [",", "|", "\t", ";"]
+HIGH_BLANK_RATIO_THRESHOLD = 0.5
+OVERSIZED_TEXT_THRESHOLD = 255
+DQI_SAMPLE_LIMIT = 5
 
 
 def main() -> None:
@@ -70,6 +78,8 @@ def main() -> None:
         "infer_types": args.infer_types,
         "files": summaries,
     }
+    if args.infer_types:
+        result = initialize_review_artifact(result)
 
     if args.compare_to:
         prior_artifact_path = Path(args.compare_to)
@@ -136,10 +146,13 @@ def profile_csv_file(
         "column_count": 0,
         "columns": [],
         "duplicate_headers": [],
+        "empty_headers": [],
         "data_row_count": 0,
         "malformed_row_count": 0,
         "blank_row_count": 0,
         "sample_rows": [],
+        "data_quality_issues": [],
+        "column_quality_issues": [],
     }
 
     if stat.st_size == 0:
@@ -157,6 +170,11 @@ def profile_csv_file(
 
         columns = [column.strip() for column in header]
         expected_column_count = len(columns)
+        empty_headers = [
+            f"column_{index + 1}"
+            for index, column in enumerate(columns)
+            if not column
+        ]
         duplicate_headers = sorted(
             {
                 column
@@ -168,14 +186,20 @@ def profile_csv_file(
         summary["columns"] = columns
         summary["column_count"] = expected_column_count
         summary["duplicate_headers"] = duplicate_headers
+        summary["empty_headers"] = empty_headers
         column_profiles = {
-            column_name: {
+            _profile_column_name(column_name, index): {
+                "column_name": column_name,
                 "values": [],
                 "max_string_length": None,
                 "blank_row_count": 0,
+                "non_null_row_count": 0,
+                "contains_control_characters": False,
             }
-            for column_name in columns
+            for index, column_name in enumerate(columns)
         }
+        seen_row_signatures: set[tuple[str, ...]] = set()
+        duplicate_data_row_count = 0
 
         for row in reader:
             if not any((value or "").strip() for value in row):
@@ -187,23 +211,32 @@ def profile_csv_file(
                 continue
 
             summary["data_row_count"] += 1
+            normalized_row = tuple((value or "").strip() for value in row)
+            if normalized_row in seen_row_signatures:
+                duplicate_data_row_count += 1
+            else:
+                seen_row_signatures.add(normalized_row)
 
             if len(summary["sample_rows"]) < sample_rows:
                 summary["sample_rows"].append(row)
 
-            if infer_types:
-                for column_index, column_name in enumerate(columns):
-                    value = (row[column_index] or "").strip()
-                    profile = column_profiles[column_name]
-                    if value == "":
-                        profile["blank_row_count"] += 1
-                        continue
+            for column_index, column_name in enumerate(columns):
+                value = (row[column_index] or "").strip()
+                profile = column_profiles[_profile_column_name(column_name, column_index)]
+                if value == "":
+                    profile["blank_row_count"] += 1
+                    continue
 
+                profile["non_null_row_count"] += 1
+                if infer_types:
                     profile["values"].append(value)
-                    current_max = profile["max_string_length"]
-                    value_length = len(value)
-                    if current_max is None or value_length > current_max:
-                        profile["max_string_length"] = value_length
+
+                current_max = profile["max_string_length"]
+                value_length = len(value)
+                if current_max is None or value_length > current_max:
+                    profile["max_string_length"] = value_length
+                if _contains_control_characters(value):
+                    profile["contains_control_characters"] = True
 
     if duplicate_headers:
         summary["status"] = "warning"
@@ -215,16 +248,33 @@ def profile_csv_file(
         summary["status"] = "ok"
         summary["status_reasons"] = []
 
+    dqi_result = _build_dqi_summary(
+        columns=columns,
+        column_profiles=column_profiles,
+        data_row_count=summary["data_row_count"],
+        duplicate_headers=duplicate_headers,
+        empty_headers=empty_headers,
+        malformed_row_count=summary["malformed_row_count"],
+        duplicate_data_row_count=duplicate_data_row_count,
+    )
+    summary["data_quality_issues"] = dqi_result["file_issues"]
+    summary["column_quality_issues"] = dqi_result["column_issues"]
+    summary["duplicate_data_row_count"] = duplicate_data_row_count
+
+    if dqi_result["has_warning"] and summary["status"] == "ok":
+        summary["status"] = "warning"
+    summary["status_reasons"] = sorted(set(summary["status_reasons"] + dqi_result["status_reasons"]))
+
     if infer_types:
         summary["schema_review"] = {
             "columns": [
                 infer_column_schema(
                     column_name=column_name,
-                    values=column_profiles[column_name]["values"],
-                    max_string_length=column_profiles[column_name]["max_string_length"],
-                    blank_row_count=column_profiles[column_name]["blank_row_count"],
+                    values=column_profiles[_profile_column_name(column_name, index)]["values"],
+                    max_string_length=column_profiles[_profile_column_name(column_name, index)]["max_string_length"],
+                    blank_row_count=column_profiles[_profile_column_name(column_name, index)]["blank_row_count"],
                 )
-                for column_name in columns
+                for index, column_name in enumerate(columns)
             ]
         }
 
@@ -341,6 +391,125 @@ def _dialect_summary(
         "lineterminator": dialect.lineterminator,
         "quoting": dialect.quoting,
     }
+
+
+def _build_dqi_summary(
+    columns: list[str],
+    column_profiles: dict[str, dict[str, object]],
+    data_row_count: int,
+    duplicate_headers: list[str],
+    empty_headers: list[str],
+    malformed_row_count: int,
+    duplicate_data_row_count: int,
+) -> dict[str, object]:
+    file_issues = []
+    column_issues = []
+    status_reasons = []
+
+    if empty_headers:
+        file_issues.append(
+            {
+                "issue_type": "empty_headers",
+                "severity": "warning",
+                "message": f"{len(empty_headers)} empty header positions detected.",
+                "sample_headers": empty_headers[:DQI_SAMPLE_LIMIT],
+            }
+        )
+        status_reasons.append("empty_headers")
+
+    if duplicate_headers:
+        file_issues.append(
+            {
+                "issue_type": "duplicate_headers",
+                "severity": "warning",
+                "message": f"{len(duplicate_headers)} duplicate header names detected.",
+                "sample_headers": duplicate_headers[:DQI_SAMPLE_LIMIT],
+            }
+        )
+        status_reasons.append("duplicate_headers")
+
+    if malformed_row_count:
+        file_issues.append(
+            {
+                "issue_type": "malformed_rows",
+                "severity": "warning",
+                "message": f"{malformed_row_count} malformed rows detected.",
+            }
+        )
+        status_reasons.append("malformed_rows")
+
+    if duplicate_data_row_count:
+        file_issues.append(
+            {
+                "issue_type": "duplicate_data_rows",
+                "severity": "warning",
+                "message": f"{duplicate_data_row_count} duplicate data rows detected.",
+            }
+        )
+        status_reasons.append("duplicate_data_rows")
+
+    for index, column_name in enumerate(columns):
+        profile = column_profiles[_profile_column_name(column_name, index)]
+        display_name = column_name or f"column_{index + 1}"
+        non_null_row_count = int(profile["non_null_row_count"] or 0)
+        blank_row_count = int(profile["blank_row_count"] or 0)
+        total_observed_rows = non_null_row_count + blank_row_count
+        blank_ratio = 0.0 if total_observed_rows == 0 else blank_row_count / total_observed_rows
+        max_length = profile["max_string_length"]
+
+        if total_observed_rows > 0 and blank_ratio >= HIGH_BLANK_RATIO_THRESHOLD:
+            column_issues.append(
+                {
+                    "column_name": display_name,
+                    "issue_type": "high_blank_ratio",
+                    "severity": "warning",
+                    "blank_ratio": round(blank_ratio, 4),
+                    "message": (
+                        f"Column '{display_name}' is blank in {blank_ratio:.1%} of observed rows."
+                    ),
+                }
+            )
+            status_reasons.append("high_blank_ratio")
+
+        if max_length is not None and int(max_length) > OVERSIZED_TEXT_THRESHOLD:
+            column_issues.append(
+                {
+                    "column_name": display_name,
+                    "issue_type": "oversized_text",
+                    "severity": "warning",
+                    "max_string_length": int(max_length),
+                    "message": (
+                        f"Column '{display_name}' has values longer than {OVERSIZED_TEXT_THRESHOLD} characters."
+                    ),
+                }
+            )
+            status_reasons.append("oversized_text")
+
+        if bool(profile.get("contains_control_characters")):
+            column_issues.append(
+                {
+                    "column_name": display_name,
+                    "issue_type": "control_characters",
+                    "severity": "warning",
+                    "message": f"Column '{display_name}' contains control characters in sampled values.",
+                }
+            )
+            status_reasons.append("control_characters")
+
+    return {
+        "file_issues": file_issues,
+        "column_issues": column_issues[: max(DQI_SAMPLE_LIMIT * 10, len(column_issues))],
+        "status_reasons": status_reasons,
+        "has_warning": bool(file_issues or column_issues),
+    }
+
+
+def _profile_column_name(column_name: str, index: int) -> str:
+    return column_name if column_name else f"__blank_column_{index + 1}"
+
+
+def _contains_control_characters(value: str) -> bool:
+    return bool(re.search(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]", value))
 
 
 if __name__ == "__main__":

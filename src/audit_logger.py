@@ -118,9 +118,23 @@ def _ensure_load_execution_log_exists(cursor) -> None:
                 ExecutablePath VARCHAR(4000) NULL,
                 ExitCode INT NULL,
                 DetailMessage NVARCHAR(4000) NULL,
+                BcpErrorRowCount INT NULL,
+                BcpErrorSummary NVARCHAR(4000) NULL,
                 StdOut NVARCHAR(4000) NULL,
                 StdErr NVARCHAR(4000) NULL
             );
+        END
+
+        IF COL_LENGTH('audit.LoadExecutionLog', 'BcpErrorRowCount') IS NULL
+        BEGIN
+            ALTER TABLE audit.LoadExecutionLog
+            ADD BcpErrorRowCount INT NULL;
+        END
+
+        IF COL_LENGTH('audit.LoadExecutionLog', 'BcpErrorSummary') IS NULL
+        BEGIN
+            ALTER TABLE audit.LoadExecutionLog
+            ADD BcpErrorSummary NVARCHAR(4000) NULL;
         END
         """
     )
@@ -369,6 +383,8 @@ def insert_load_execution_log(
     executable_path: str | None = None,
     exit_code: int | None = None,
     detail_message: str | None = None,
+    bcp_error_row_count: int | None = None,
+    bcp_error_summary: str | None = None,
     stdout_text: str | None = None,
     stderr_text: str | None = None,
 ) -> None:
@@ -394,10 +410,12 @@ def insert_load_execution_log(
                     ExecutablePath,
                     ExitCode,
                     DetailMessage,
+                    BcpErrorRowCount,
+                    BcpErrorSummary,
                     StdOut,
                     StdErr
                 )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             run_id,
             pipeline_name,
@@ -413,6 +431,8 @@ def insert_load_execution_log(
             executable_path,
             exit_code,
             _truncate_text(detail_message),
+            bcp_error_row_count,
+            _truncate_text(bcp_error_summary),
             _truncate_text(stdout_text),
             _truncate_text(stderr_text),
         )
