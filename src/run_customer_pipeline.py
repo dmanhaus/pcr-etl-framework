@@ -1,5 +1,7 @@
+import argparse
 import sys
 import uuid
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import datetime
 
 from src.project_paths import SQL_DIR
@@ -18,6 +20,7 @@ from src.csv_loader import load_csv_to_table
 from src.stg_loader import load_raw_to_staging
 
 logger = get_logger()
+MAX_PARALLEL_PIPELINES_CAP = 4
 
 
 def _print_batch_progress(
@@ -259,51 +262,137 @@ def run_pipeline(pipeline_name: str, profile_only: bool = False) -> None:
         raise
 
 
-def run_all_pipelines(profile_only: bool = False) -> None:
+def run_all_pipelines(
+    profile_only: bool = False,
+    max_parallel_pipelines: int = 1,
+) -> None:
     config = load_pipeline_config()
     pipeline_names = list(config.keys())
+    _run_pipeline_batch(
+        pipeline_names=pipeline_names,
+        profile_only=profile_only,
+        max_parallel_pipelines=max_parallel_pipelines,
+    )
+
+
+def _run_pipeline_batch(
+    pipeline_names: list[str],
+    profile_only: bool,
+    max_parallel_pipelines: int,
+) -> None:
     total_pipelines = len(pipeline_names)
     failed_pipelines: list[str] = []
     mode_label = "profile-only" if profile_only else "full-load"
     batch_start_time = datetime.now()
+    parallelism = _normalize_parallelism(max_parallel_pipelines, total_pipelines)
 
-    for index, pipeline_name in enumerate(pipeline_names, start=1):
-        pipeline_start_time = datetime.now()
-        _print_batch_progress(
-            index - 1,
-            total_pipelines,
-            pipeline_name,
-            mode_label,
-            batch_start_time,
-            pipeline_start_time,
-        )
+    if parallelism == 1:
+        for index, pipeline_name in enumerate(pipeline_names, start=1):
+            pipeline_start_time = datetime.now()
+            _print_batch_progress(
+                index - 1,
+                total_pipelines,
+                pipeline_name,
+                mode_label,
+                batch_start_time,
+                pipeline_start_time,
+            )
+            logger.info(
+                f"Batch progress: {index} of {total_pipelines} pipelines "
+                f"({mode_label}) - {pipeline_name}"
+            )
+            try:
+                run_pipeline(pipeline_name, profile_only=profile_only)
+                _print_batch_progress(
+                    index,
+                    total_pipelines,
+                    pipeline_name,
+                    mode_label,
+                    batch_start_time,
+                    pipeline_start_time,
+                )
+            except Exception:
+                failed_pipelines.append(pipeline_name)
+                _print_batch_progress(
+                    index,
+                    total_pipelines,
+                    pipeline_name,
+                    mode_label,
+                    batch_start_time,
+                    pipeline_start_time,
+                )
+                logger.exception(f"Batch pipeline failed: {pipeline_name}")
+                if not profile_only:
+                    raise
+    else:
         logger.info(
-            f"Batch progress: {index} of {total_pipelines} pipelines "
-            f"({mode_label}) - {pipeline_name}"
+            f"Running batch with up to {parallelism} pipelines in parallel "
+            f"({mode_label})."
         )
-        try:
-            run_pipeline(pipeline_name, profile_only=profile_only)
-            _print_batch_progress(
-                index,
-                total_pipelines,
-                pipeline_name,
-                mode_label,
-                batch_start_time,
-                pipeline_start_time,
-            )
-        except Exception:
-            failed_pipelines.append(pipeline_name)
-            _print_batch_progress(
-                index,
-                total_pipelines,
-                pipeline_name,
-                mode_label,
-                batch_start_time,
-                pipeline_start_time,
-            )
-            logger.exception(f"Batch pipeline failed: {pipeline_name}")
-            if not profile_only:
-                raise
+        next_index = 0
+        completed_pipelines = 0
+        active_futures: dict[Future[None], tuple[str, datetime, int]] = {}
+
+        with ThreadPoolExecutor(max_workers=parallelism) as executor:
+            while next_index < len(pipeline_names) and len(active_futures) < parallelism:
+                next_index = _submit_next_pipeline(
+                    executor=executor,
+                    pipeline_names=pipeline_names,
+                    profile_only=profile_only,
+                    batch_start_time=batch_start_time,
+                    mode_label=mode_label,
+                    total_pipelines=total_pipelines,
+                    next_index=next_index,
+                    completed_pipelines=completed_pipelines,
+                    active_futures=active_futures,
+                )
+
+            while active_futures:
+                done_futures, _ = wait(active_futures.keys(), return_when=FIRST_COMPLETED)
+                for future in done_futures:
+                    pipeline_name, pipeline_start_time, pipeline_order = active_futures.pop(future)
+                    completed_pipelines += 1
+                    try:
+                        future.result()
+                        _print_batch_progress(
+                            completed_pipelines,
+                            total_pipelines,
+                            pipeline_name,
+                            mode_label,
+                            batch_start_time,
+                            pipeline_start_time,
+                        )
+                    except Exception:
+                        failed_pipelines.append(pipeline_name)
+                        _print_batch_progress(
+                            completed_pipelines,
+                            total_pipelines,
+                            pipeline_name,
+                            mode_label,
+                            batch_start_time,
+                            pipeline_start_time,
+                        )
+                        logger.exception(
+                            f"Batch pipeline failed: {pipeline_name} "
+                            f"(parallel order {pipeline_order} of {total_pipelines})"
+                        )
+                        if not profile_only:
+                            for pending_future in active_futures:
+                                pending_future.cancel()
+                            raise
+
+                    while next_index < len(pipeline_names) and len(active_futures) < parallelism:
+                        next_index = _submit_next_pipeline(
+                            executor=executor,
+                            pipeline_names=pipeline_names,
+                            profile_only=profile_only,
+                            batch_start_time=batch_start_time,
+                            mode_label=mode_label,
+                            total_pipelines=total_pipelines,
+                            next_index=next_index,
+                            completed_pipelines=completed_pipelines,
+                            active_futures=active_futures,
+                        )
 
     if failed_pipelines:
         raise RuntimeError(
@@ -312,20 +401,83 @@ def run_all_pipelines(profile_only: bool = False) -> None:
         )
 
 
-if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        raise ValueError(
-            "Please provide a pipeline name. Example: python -m src.run_customer_pipeline "
-            "<PipelineName> [--profile-only] or python -m src.run_customer_pipeline "
-            "--all [--profile-only]"
-        )
+def _submit_next_pipeline(
+    executor: ThreadPoolExecutor,
+    pipeline_names: list[str],
+    profile_only: bool,
+    batch_start_time: datetime,
+    mode_label: str,
+    total_pipelines: int,
+    next_index: int,
+    completed_pipelines: int,
+    active_futures: dict[Future[None], tuple[str, datetime, int]],
+) -> int:
+    pipeline_name = pipeline_names[next_index]
+    pipeline_order = next_index + 1
+    pipeline_start_time = datetime.now()
+    _print_batch_progress(
+        completed_pipelines,
+        total_pipelines,
+        pipeline_name,
+        mode_label,
+        batch_start_time,
+        pipeline_start_time,
+    )
+    logger.info(
+        f"Batch progress: {pipeline_order} of {total_pipelines} pipelines "
+        f"({mode_label}) - {pipeline_name}"
+    )
+    future = executor.submit(run_pipeline, pipeline_name, profile_only)
+    active_futures[future] = (pipeline_name, pipeline_start_time, pipeline_order)
+    return next_index + 1
 
-    pipeline_name = sys.argv[1]
-    profile_only = "--profile-only" in sys.argv[2:]
+
+def _normalize_parallelism(requested_parallelism: int, total_pipelines: int) -> int:
+    if total_pipelines <= 1:
+        return 1
+    if requested_parallelism < 1:
+        raise ValueError("max_parallel_pipelines must be at least 1.")
+    return min(requested_parallelism, MAX_PARALLEL_PIPELINES_CAP, total_pipelines)
+
+
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Run one or more configured ETL pipelines."
+    )
+    parser.add_argument(
+        "pipeline_name",
+        help="Pipeline name to run, or --all to run every configured pipeline.",
+    )
+    parser.add_argument(
+        "--profile-only",
+        action="store_true",
+        help="Run preload profiling and auditing without loading raw/staging/target tables.",
+    )
+    parser.add_argument(
+        "--max-parallel-pipelines",
+        type=int,
+        default=1,
+        help=(
+            "Maximum number of pipelines to run in parallel when using --all. "
+            "Default is 1. Values above 4 are capped."
+        ),
+    )
+    return parser.parse_args()
+
+
+if __name__ == "__main__":
+    args = _parse_args()
     try:
-        if pipeline_name == "--all":
-            run_all_pipelines(profile_only=profile_only)
+        if args.pipeline_name == "--all":
+            run_all_pipelines(
+                profile_only=args.profile_only,
+                max_parallel_pipelines=args.max_parallel_pipelines,
+            )
         else:
-            run_pipeline(pipeline_name, profile_only=profile_only)
+            if args.max_parallel_pipelines != 1:
+                raise ValueError(
+                    "--max-parallel-pipelines is only supported when pipeline_name is --all."
+                )
+            run_pipeline(args.pipeline_name, profile_only=args.profile_only)
     except Exception as e:
         raise SystemExit(str(e))

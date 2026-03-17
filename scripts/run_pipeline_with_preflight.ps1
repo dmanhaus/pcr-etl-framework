@@ -6,7 +6,8 @@ param(
     [string]$PipelineName,
     [switch]$AutoRestartSqlServer = $true,
     [switch]$PreflightOnly,
-    [int]$ConnectTimeoutSeconds = 5
+    [int]$ConnectTimeoutSeconds = 5,
+    [int]$MaxParallelPipelines = 1
 )
 
 $ErrorActionPreference = "Stop"
@@ -176,7 +177,8 @@ function Get-CommandArgs {
     param(
         [bool]$RunAll,
         [bool]$ProfileOnly,
-        [string]$PipelineName
+        [string]$PipelineName,
+        [int]$MaxParallelPipelines
     )
 
     $args = @("-u", "-m", "src.run_customer_pipeline")
@@ -193,6 +195,11 @@ function Get-CommandArgs {
 
     if ($ProfileOnly) {
         $args += "--profile-only"
+    }
+
+    if ($RunAll -and $MaxParallelPipelines -gt 1) {
+        $args += "--max-parallel-pipelines"
+        $args += [string]$MaxParallelPipelines
     }
 
     return $args
@@ -243,7 +250,7 @@ try {
         exit 0
     }
 
-    $commandArgs = Get-CommandArgs -RunAll:$All -ProfileOnly:$ProfileOnly -PipelineName $PipelineName
+    $commandArgs = Get-CommandArgs -RunAll:$All -ProfileOnly:$ProfileOnly -PipelineName $PipelineName -MaxParallelPipelines $MaxParallelPipelines
     Write-Host "Starting pipeline command: $PythonExe $($commandArgs -join ' ')"
     & $PythonExe @commandArgs
     exit $LASTEXITCODE
@@ -251,3 +258,4 @@ try {
 finally {
     Pop-Location
 }
+

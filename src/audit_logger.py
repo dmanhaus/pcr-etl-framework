@@ -97,6 +97,35 @@ def _ensure_column_profile_log_exists(cursor) -> None:
     )
 
 
+def _ensure_load_execution_log_exists(cursor) -> None:
+    cursor.execute(
+        """
+        IF OBJECT_ID('audit.LoadExecutionLog', 'U') IS NULL
+        BEGIN
+            CREATE TABLE audit.LoadExecutionLog (
+                LoadExecutionLogID INT IDENTITY(1,1) PRIMARY KEY,
+                RunID VARCHAR(50) NULL,
+                PipelineName VARCHAR(100) NULL,
+                TableName VARCHAR(200) NOT NULL,
+                SourceFile VARCHAR(4000) NULL,
+                LoadMethod VARCHAR(50) NOT NULL,
+                LoadStatus VARCHAR(50) NOT NULL,
+                ChunkRowCount INT NOT NULL,
+                StartedAt DATETIME2 NOT NULL,
+                FinishedAt DATETIME2 NOT NULL,
+                DurationMs INT NOT NULL,
+                ServerName VARCHAR(255) NULL,
+                ExecutablePath VARCHAR(4000) NULL,
+                ExitCode INT NULL,
+                DetailMessage NVARCHAR(4000) NULL,
+                StdOut NVARCHAR(4000) NULL,
+                StdErr NVARCHAR(4000) NULL
+            );
+        END
+        """
+    )
+
+
 def insert_pipeline_run_start(
     run_id: str,
     pipeline_name: str,
@@ -323,3 +352,78 @@ def insert_column_profile_rows(
         conn.commit()
     finally:
         conn.close()
+
+
+def insert_load_execution_log(
+    table_name: str,
+    load_method: str,
+    load_status: str,
+    chunk_row_count: int,
+    started_at: datetime,
+    finished_at: datetime,
+    duration_ms: int,
+    run_id: str | None = None,
+    pipeline_name: str | None = None,
+    source_file: str | None = None,
+    server_name: str | None = None,
+    executable_path: str | None = None,
+    exit_code: int | None = None,
+    detail_message: str | None = None,
+    stdout_text: str | None = None,
+    stderr_text: str | None = None,
+) -> None:
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        _ensure_load_execution_log_exists(cursor)
+        cursor.execute(
+            """
+            INSERT INTO audit.LoadExecutionLog
+                (
+                    RunID,
+                    PipelineName,
+                    TableName,
+                    SourceFile,
+                    LoadMethod,
+                    LoadStatus,
+                    ChunkRowCount,
+                    StartedAt,
+                    FinishedAt,
+                    DurationMs,
+                    ServerName,
+                    ExecutablePath,
+                    ExitCode,
+                    DetailMessage,
+                    StdOut,
+                    StdErr
+                )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            run_id,
+            pipeline_name,
+            table_name,
+            source_file,
+            load_method,
+            load_status,
+            chunk_row_count,
+            started_at,
+            finished_at,
+            duration_ms,
+            server_name,
+            executable_path,
+            exit_code,
+            _truncate_text(detail_message),
+            _truncate_text(stdout_text),
+            _truncate_text(stderr_text),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _truncate_text(value: str | None, max_length: int = 4000) -> str | None:
+    if value is None:
+        return None
+    if len(value) <= max_length:
+        return value
+    return value[: max_length - 3] + "..."

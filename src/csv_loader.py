@@ -7,6 +7,7 @@ from pathlib import Path
 
 from tempfile import NamedTemporaryFile
 
+from src.audit_logger import insert_load_execution_log
 from src.csv_row_repair import iter_repaired_csv_rows
 from src.db_connection import get_connection_settings, get_connection
 from src.logger import get_logger
@@ -46,6 +47,12 @@ def _resolve_bcp_server_name(server: str) -> str:
     if normalized in {"localhost", ".", "(local)", "127.0.0.1", "::1"}:
         return "tcp:localhost,1433"
     return server
+
+
+class BcpLoadError(RuntimeError):
+    def __init__(self, message: str, diagnostics: dict[str, object]):
+        super().__init__(message)
+        self.diagnostics = diagnostics
 
 
 def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None = None) -> None:
@@ -136,6 +143,7 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
                 max_malformed_rows=max_malformed_rows,
                 load_timestamp=load_timestamp,
                 source_file_string=source_file_string,
+                run_id=run_id,
                 prefix=prefix,
             )
             inserted_row_count += inserted_count
@@ -191,6 +199,7 @@ def _load_chunk_with_bcp(
     max_malformed_rows: int,
     load_timestamp: datetime,
     source_file_string: str,
+    run_id: str | None,
     prefix: str,
 ) -> tuple[int, int]:
     global BCP_DISABLED_REASON
@@ -255,14 +264,63 @@ def _load_chunk_with_bcp(
         logger.info(
             f"{prefix}Using bcp bulk load for {table_name} chunk with {row_count} rows"
         )
+        bcp_started_at = datetime.now()
         try:
-            _run_bcp_load(table_name, bulk_file_path, prefix)
-        except RuntimeError as exc:
+            diagnostics = _run_bcp_load(table_name, bulk_file_path, prefix)
+            bcp_finished_at = datetime.now()
+            insert_load_execution_log(
+                run_id=run_id,
+                pipeline_name=_pipeline_name_from_table(table_name),
+                table_name=table_name,
+                source_file=source_file_string,
+                load_method="BCP",
+                load_status="SUCCESS",
+                chunk_row_count=row_count,
+                started_at=bcp_started_at,
+                finished_at=bcp_finished_at,
+                duration_ms=int((bcp_finished_at - bcp_started_at).total_seconds() * 1000),
+                server_name=str(diagnostics["server_name"]),
+                executable_path=str(diagnostics["executable_path"]),
+                exit_code=int(diagnostics["exit_code"]),
+                detail_message="BCP chunk load completed successfully.",
+                stdout_text=str(diagnostics["stdout_text"]),
+                stderr_text=str(diagnostics["stderr_text"]),
+            )
+        except BcpLoadError as exc:
+            bcp_finished_at = datetime.now()
+            diagnostics = exc.diagnostics
             BCP_DISABLED_REASON = str(exc)
+            insert_load_execution_log(
+                run_id=run_id,
+                pipeline_name=_pipeline_name_from_table(table_name),
+                table_name=table_name,
+                source_file=source_file_string,
+                load_method="BCP",
+                load_status="FAILED",
+                chunk_row_count=row_count,
+                started_at=bcp_started_at,
+                finished_at=bcp_finished_at,
+                duration_ms=int((bcp_finished_at - bcp_started_at).total_seconds() * 1000),
+                server_name=str(diagnostics["server_name"]),
+                executable_path=str(diagnostics["executable_path"]),
+                exit_code=_safe_int(diagnostics.get("exit_code")),
+                detail_message=str(exc),
+                stdout_text=_safe_text(diagnostics.get("stdout_text")),
+                stderr_text=_safe_text(diagnostics.get("stderr_text")),
+            )
             logger.warning(
                 f"{prefix}BCP unavailable; falling back to direct insert for current and subsequent chunks. Reason: {BCP_DISABLED_REASON}"
             )
-            _load_chunk_with_pyodbc(cursor, table_name, target_columns, bulk_file_path)
+            _load_chunk_with_pyodbc(
+                cursor=cursor,
+                table_name=table_name,
+                target_columns=target_columns,
+                bulk_file_path=bulk_file_path,
+                row_count=row_count,
+                source_file_string=source_file_string,
+                run_id=run_id,
+                detail_message="BCP failed for this chunk; pyodbc fallback succeeded.",
+            )
     else:
         if BCP_DISABLED_REASON:
             logger.info(
@@ -272,7 +330,20 @@ def _load_chunk_with_bcp(
             logger.info(
                 f"{prefix}Using direct insert for {table_name} chunk with {row_count} rows"
             )
-        _load_chunk_with_pyodbc(cursor, table_name, target_columns, bulk_file_path)
+        _load_chunk_with_pyodbc(
+            cursor=cursor,
+            table_name=table_name,
+            target_columns=target_columns,
+            bulk_file_path=bulk_file_path,
+            row_count=row_count,
+            source_file_string=source_file_string,
+            run_id=run_id,
+            detail_message=(
+                "BCP disabled earlier in this load session; pyodbc direct insert used."
+                if BCP_DISABLED_REASON
+                else "Chunk below BCP threshold; pyodbc direct insert used."
+            ),
+        )
 
     os.remove(bulk_file_path)
     return row_count, malformed_row_count
@@ -333,6 +404,14 @@ def _run_bcp_load(table_name: str, bulk_file_path: Path, prefix: str) -> None:
     ]
     command.extend(_get_bcp_connection_flags(bcp_executable))
 
+    diagnostics = {
+        "server_name": bcp_server,
+        "executable_path": bcp_executable,
+        "exit_code": None,
+        "stdout_text": "",
+        "stderr_text": "",
+    }
+
     try:
         result = subprocess.run(
             command,
@@ -341,15 +420,28 @@ def _run_bcp_load(table_name: str, bulk_file_path: Path, prefix: str) -> None:
             timeout=BCP_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(
+        diagnostics["stdout_text"] = exc.stdout or ""
+        diagnostics["stderr_text"] = exc.stderr or ""
+        raise BcpLoadError(
             f"{prefix}BCP load timed out for {table_name} after {BCP_TIMEOUT_SECONDS} seconds"
+            ,
+            diagnostics=diagnostics,
         ) from exc
+
+    diagnostics["exit_code"] = result.returncode
+    diagnostics["stdout_text"] = result.stdout or ""
+    diagnostics["stderr_text"] = result.stderr or ""
 
     if result.returncode != 0:
         stderr = (result.stderr or "").strip()
         stdout = (result.stdout or "").strip()
         detail = stderr or stdout or "Unknown bcp error"
-        raise RuntimeError(f"{prefix}BCP load failed for {table_name}: {detail}")
+        raise BcpLoadError(
+            f"{prefix}BCP load failed for {table_name}: {detail}",
+            diagnostics=diagnostics,
+        )
+
+    return diagnostics
 
 
 def _load_chunk_with_pyodbc(
@@ -357,6 +449,10 @@ def _load_chunk_with_pyodbc(
     table_name: str,
     target_columns: list[str],
     bulk_file_path: Path,
+    row_count: int,
+    source_file_string: str,
+    run_id: str | None,
+    detail_message: str,
 ) -> None:
     insert_columns = target_columns + ["LoadDate", "SFileName"]
     quoted_columns = ", ".join(f"[{column}]" for column in insert_columns)
@@ -365,6 +461,7 @@ def _load_chunk_with_pyodbc(
     batch_rows: list[tuple[str, ...]] = []
     has_rows = False
 
+    started_at = datetime.now()
     cursor.fast_executemany = True
 
     with open(bulk_file_path, encoding="utf-8", newline="") as bulk_file:
@@ -382,6 +479,21 @@ def _load_chunk_with_pyodbc(
 
     if not has_rows:
         return
+
+    finished_at = datetime.now()
+    insert_load_execution_log(
+        run_id=run_id,
+        pipeline_name=_pipeline_name_from_table(table_name),
+        table_name=table_name,
+        source_file=source_file_string,
+        load_method="PYODBC",
+        load_status="SUCCESS",
+        chunk_row_count=row_count,
+        started_at=started_at,
+        finished_at=finished_at,
+        duration_ms=int((finished_at - started_at).total_seconds() * 1000),
+        detail_message=detail_message,
+    )
 
 
 def _normalize_loaded_raw_columns(
@@ -591,3 +703,19 @@ def _column_exists(cursor, schema_name: str, object_name: str, column_name: str)
         column_name,
     )
     return cursor.fetchone() is not None
+
+
+def _pipeline_name_from_table(table_name: str) -> str:
+    return table_name.split(".", maxsplit=1)[1]
+
+
+def _safe_int(value: object | None) -> int | None:
+    if value is None:
+        return None
+    return int(value)
+
+
+def _safe_text(value: object | None) -> str | None:
+    if value is None:
+        return None
+    return str(value)

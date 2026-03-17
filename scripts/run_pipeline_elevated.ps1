@@ -5,7 +5,8 @@ param(
     [switch]$All = $true,
     [string]$PipelineName,
     [switch]$PreflightOnly,
-    [int]$ConnectTimeoutSeconds = 5
+    [int]$ConnectTimeoutSeconds = 5,
+    [int]$MaxParallelPipelines = 1
 )
 
 $ErrorActionPreference = "Stop"
@@ -47,6 +48,9 @@ if ($PreflightOnly) {
 if ($ConnectTimeoutSeconds) {
     $argList += @('-ConnectTimeoutSeconds', $ConnectTimeoutSeconds)
 }
+if ($MaxParallelPipelines -gt 1) {
+    $argList += @('-MaxParallelPipelines', $MaxParallelPipelines)
+}
 
 if (-not (Test-IsAdministrator)) {
     Write-Host 'Relaunching as Administrator so SQL Server can be restarted automatically if needed...'
@@ -57,3 +61,4 @@ if (-not (Test-IsAdministrator)) {
 Write-Host 'Running preflight and pipeline from an elevated PowerShell session...'
 & powershell.exe @argList
 exit $LASTEXITCODE
+
