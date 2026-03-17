@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import re
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from src.csv_loader import BCP_FIELD_TERMINATOR
 
 FORMAT_FILE_VERSION = "14.0"
+BCP_ROW_TERMINATOR = "\r\n"
 
 
 def build_bcp_format_files(
@@ -28,6 +30,63 @@ def build_bcp_format_files(
         generated_paths.append(output_path)
 
     return generated_paths
+
+
+def serialize_rows_for_bcp(
+    columns: list[dict[str, object]],
+    rows: list[list[str | None]],
+    include_raw_metadata: bool = False,
+    load_date_text: str | None = None,
+    source_file_text: str | None = None,
+) -> str:
+    serialized_lines = []
+
+    for row in rows:
+        if len(row) != len(columns):
+            raise ValueError(
+                f"BCP row length {len(row)} does not match approved column count {len(columns)}."
+            )
+
+        serialized_values = [
+            normalize_value_for_sql_type(value, str(column.get("final_sql_type") or column.get("defined_sql_type") or "VARCHAR(100)"))
+            for value, column in zip(row, columns)
+        ]
+
+        if include_raw_metadata:
+            if load_date_text is None or source_file_text is None:
+                raise ValueError(
+                    "load_date_text and source_file_text are required when include_raw_metadata=True."
+                )
+            serialized_values.extend([load_date_text, source_file_text])
+
+        serialized_lines.append(BCP_FIELD_TERMINATOR.join(serialized_values))
+
+    return BCP_ROW_TERMINATOR.join(serialized_lines) + BCP_ROW_TERMINATOR
+
+
+def normalize_value_for_sql_type(value: str | None, sql_type: str) -> str:
+    if value is None:
+        return ""
+
+    normalized_value = value.strip()
+    if normalized_value == "":
+        return ""
+
+    normalized_sql_type = sql_type.strip().upper()
+
+    if normalized_sql_type == "BIT":
+        parsed_bool = _parse_boolean_like(normalized_value)
+        if parsed_bool is None:
+            raise ValueError(f"Value '{value}' is not valid for SQL type {sql_type}.")
+        return "1" if parsed_bool else "0"
+
+    if normalized_sql_type in {"TINYINT", "SMALLINT", "INT", "BIGINT"}:
+        return _normalize_integer_like(normalized_value, sql_type)
+
+    if normalized_sql_type.startswith("DECIMAL("):
+        return _normalize_decimal_like(normalized_value, sql_type)
+
+    return normalized_value.replace("\r", " ").replace("\n", " ").replace(BCP_FIELD_TERMINATOR, " ")
 
 
 def build_bcp_format_text(
@@ -55,7 +114,7 @@ def build_bcp_format_text(
             ("SFileName", "VARCHAR(255)"),
         ]
         for offset, (column_name, sql_type) in enumerate(metadata_columns):
-            terminator = BCP_FIELD_TERMINATOR if offset < len(metadata_columns) - 1 else "\\n"
+            terminator = BCP_FIELD_TERMINATOR if offset < len(metadata_columns) - 1 else BCP_ROW_TERMINATOR
             field_specs.append(
                 _build_field_spec(
                     field_order=metadata_start + offset,
@@ -66,7 +125,7 @@ def build_bcp_format_text(
                 )
             )
     elif field_specs:
-        field_specs[-1]["terminator"] = "\\n"
+        field_specs[-1]["terminator"] = _escape_terminator(BCP_ROW_TERMINATOR)
 
     lines = [FORMAT_FILE_VERSION, str(len(field_specs))]
     lines.extend(_render_field_spec(spec) for spec in field_specs)
@@ -171,9 +230,60 @@ def _collation_for_type(sql_type: str) -> str:
 
 
 def _escape_terminator(terminator: str) -> str:
-    return (
-        terminator
-        .replace("\\", "\\\\")
-        .replace("\r", "\\r")
-        .replace("\n", "\\n")
-    )
+    escaped_chars: list[str] = []
+    for char in terminator:
+        if char == "\r":
+            escaped_chars.append("\\r")
+        elif char == "\n":
+            escaped_chars.append("\\n")
+        elif char == "\\":
+            escaped_chars.append("\\\\")
+        else:
+            escaped_chars.append(char)
+    return "".join(escaped_chars)
+
+
+def _parse_boolean_like(value: str) -> bool | None:
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "t", "yes", "y"}:
+        return True
+    if normalized in {"0", "false", "f", "no", "n"}:
+        return False
+    return None
+
+
+def _normalize_integer_like(value: str, sql_type: str) -> str:
+    try:
+        parsed_decimal = Decimal(value)
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError(f"Value '{value}' is not valid for SQL type {sql_type}.") from exc
+
+    if parsed_decimal != parsed_decimal.to_integral_value():
+        raise ValueError(f"Value '{value}' is not valid for SQL type {sql_type}.")
+
+    return str(int(parsed_decimal))
+
+
+def _normalize_decimal_like(value: str, sql_type: str) -> str:
+    decimal_match = re.match(r"DECIMAL\((\d+),\s*(\d+)\)", sql_type.strip().upper())
+    if decimal_match is None:
+        return value
+
+    try:
+        parsed_decimal = Decimal(value)
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError(f"Value '{value}' is not valid for SQL type {sql_type}.") from exc
+
+    scale = int(decimal_match.group(2))
+    if scale == 0:
+        if parsed_decimal != parsed_decimal.to_integral_value():
+            raise ValueError(f"Value '{value}' is not valid for SQL type {sql_type}.")
+        return str(int(parsed_decimal))
+
+    normalized = format(parsed_decimal.normalize(), "f")
+    if "." not in normalized:
+        return normalized
+
+    whole_part, fractional_part = normalized.split(".", maxsplit=1)
+    fractional_part = fractional_part[:scale].ljust(scale, "0")
+    return f"{whole_part}.{fractional_part}"
