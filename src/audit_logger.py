@@ -3,6 +3,100 @@ from datetime import datetime
 from src.db_connection import get_connection
 
 
+def _ensure_table_row_count_log_exists(cursor) -> None:
+    cursor.execute(
+        """
+        IF OBJECT_ID('audit.TableRowCountLog', 'U') IS NULL
+        BEGIN
+            CREATE TABLE audit.TableRowCountLog (
+                TableRowCountLogID INT IDENTITY(1,1) PRIMARY KEY,
+                RunID VARCHAR(50) NOT NULL,
+                PipelineName VARCHAR(100) NOT NULL,
+                TableName VARCHAR(200) NOT NULL,
+                SourceFile VARCHAR(4000) NULL,
+                SourceFolderPath VARCHAR(4000) NULL,
+                CountStage VARCHAR(50) NOT NULL,
+                ProperRowCount INT NOT NULL,
+                MalformedRowCount INT NOT NULL,
+                CapturedAt DATETIME2 NOT NULL
+            );
+        END
+
+        IF COL_LENGTH('audit.TableRowCountLog', 'SourceFolderPath') IS NULL
+        BEGIN
+            ALTER TABLE audit.TableRowCountLog
+            ADD SourceFolderPath VARCHAR(4000) NULL;
+        END
+        """
+    )
+
+
+def _ensure_column_profile_log_exists(cursor) -> None:
+    cursor.execute(
+        """
+        IF OBJECT_ID('audit.ColumnProfileLog', 'U') IS NULL
+        BEGIN
+            CREATE TABLE audit.ColumnProfileLog (
+                RunID VARCHAR(50) NOT NULL,
+                PipelineName VARCHAR(100) NOT NULL,
+                TableName VARCHAR(200) NOT NULL,
+                SourceFile VARCHAR(4000) NULL,
+                SourceFolderPath VARCHAR(4000) NULL,
+                CountStage VARCHAR(50) NOT NULL,
+                OrdinalPosition INT NULL,
+                ColumnName VARCHAR(200) NOT NULL,
+                MinimumNonNullValue NVARCHAR(4000) NULL,
+                MaximumNonNullValue NVARCHAR(4000) NULL,
+                MaxStringLength INT NULL,
+                BlankRowCount INT NOT NULL,
+                NonNullRowCount INT NOT NULL,
+                NullableFlag BIT NOT NULL,
+                Nullability VARCHAR(10) NOT NULL,
+                DefinedSqlType VARCHAR(100) NOT NULL,
+                CapturedAt DATETIME2 NOT NULL,
+                AutoId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY
+            );
+        END
+
+        IF COL_LENGTH('audit.ColumnProfileLog', 'MinimumNonNullValue') IS NULL
+        BEGIN
+            ALTER TABLE audit.ColumnProfileLog
+            ADD MinimumNonNullValue NVARCHAR(4000) NULL;
+        END
+
+        IF COL_LENGTH('audit.ColumnProfileLog', 'MaximumNonNullValue') IS NULL
+        BEGIN
+            ALTER TABLE audit.ColumnProfileLog
+            ADD MaximumNonNullValue NVARCHAR(4000) NULL;
+        END
+
+        IF COL_LENGTH('audit.ColumnProfileLog', 'SourceFolderPath') IS NULL
+        BEGIN
+            ALTER TABLE audit.ColumnProfileLog
+            ADD SourceFolderPath VARCHAR(4000) NULL;
+        END
+
+        IF COL_LENGTH('audit.ColumnProfileLog', 'OrdinalPosition') IS NULL
+        BEGIN
+            ALTER TABLE audit.ColumnProfileLog
+            ADD OrdinalPosition INT NULL;
+        END
+
+        IF COL_LENGTH('audit.ColumnProfileLog', 'AutoId') IS NOT NULL
+           AND NOT EXISTS (
+               SELECT 1
+               FROM sys.indexes
+               WHERE name = 'UX_audit_ColumnProfileLog_AutoId'
+                 AND object_id = OBJECT_ID('audit.ColumnProfileLog')
+           )
+        BEGIN
+            CREATE UNIQUE INDEX [UX_audit_ColumnProfileLog_AutoId]
+            ON audit.ColumnProfileLog ([AutoId]);
+        END
+        """
+    )
+
+
 def insert_pipeline_run_start(
     run_id: str,
     pipeline_name: str,
@@ -77,6 +171,154 @@ def update_pipeline_run_end(
             error_message,
             duration_ms,
             run_id,
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def insert_table_row_count(
+    run_id: str,
+    pipeline_name: str,
+    table_name: str,
+    count_stage: str,
+    row_count: int,
+    malformed_row_count: int,
+    captured_at: datetime,
+    source_file: str | None = None,
+    source_folder_path: str | None = None,
+) -> None:
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        _ensure_table_row_count_log_exists(cursor)
+        cursor.execute(
+            """
+            INSERT INTO audit.TableRowCountLog
+                (
+                    RunID,
+                    PipelineName,
+                    TableName,
+                    SourceFile,
+                    SourceFolderPath,
+                    CountStage,
+                    ProperRowCount,
+                    MalformedRowCount,
+                    CapturedAt
+                )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            run_id,
+            pipeline_name,
+            table_name,
+            source_file,
+            source_folder_path,
+            count_stage,
+            row_count,
+            malformed_row_count,
+            captured_at,
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _get_prior_defined_sql_types(
+    cursor,
+    table_name: str,
+    count_stage: str,
+) -> dict[str, str]:
+    cursor.execute(
+        """
+        WITH ranked_profiles AS (
+            SELECT
+                ColumnName,
+                DefinedSqlType,
+                ROW_NUMBER() OVER (
+                    PARTITION BY ColumnName
+                    ORDER BY AutoId DESC
+                ) AS row_number
+            FROM audit.ColumnProfileLog
+            WHERE TableName = ?
+              AND CountStage = ?
+              AND DefinedSqlType NOT LIKE 'VARCHAR%'
+        )
+        SELECT ColumnName, DefinedSqlType
+        FROM ranked_profiles
+        WHERE row_number = 1
+        """,
+        table_name,
+        count_stage,
+    )
+    return {row[0]: row[1] for row in cursor.fetchall()}
+
+
+def insert_column_profile_rows(
+    run_id: str,
+    pipeline_name: str,
+    table_name: str,
+    count_stage: str,
+    column_length_profile: dict[str, dict[str, int | str | None]],
+    captured_at: datetime,
+    source_file: str | None = None,
+    source_folder_path: str | None = None,
+) -> None:
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        _ensure_column_profile_log_exists(cursor)
+        prior_defined_sql_types = _get_prior_defined_sql_types(cursor, table_name, count_stage)
+        rows = [
+            (
+                run_id,
+                pipeline_name,
+                table_name,
+                source_file,
+                source_folder_path,
+                count_stage,
+                profile["ordinal_position"],
+                column_name,
+                profile["minimum_non_null_value"],
+                profile["maximum_non_null_value"],
+                profile["max_string_length"],
+                profile["blank_row_count"],
+                profile["non_null_row_count"],
+                profile["nullable_flag"],
+                profile["nullability"],
+                prior_defined_sql_types.get(column_name, profile["defined_sql_type"]),
+                captured_at,
+            )
+            for column_name, profile in column_length_profile.items()
+        ]
+
+        if not rows:
+            return
+
+        cursor.executemany(
+            """
+            INSERT INTO audit.ColumnProfileLog
+                (
+                    RunID,
+                    PipelineName,
+                    TableName,
+                    SourceFile,
+                    SourceFolderPath,
+                    CountStage,
+                    OrdinalPosition,
+                    ColumnName,
+                    MinimumNonNullValue,
+                    MaximumNonNullValue,
+                    MaxStringLength,
+                    BlankRowCount,
+                    NonNullRowCount,
+                    NullableFlag,
+                    Nullability,
+                    DefinedSqlType,
+                    CapturedAt
+                )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            rows,
         )
         conn.commit()
     finally:

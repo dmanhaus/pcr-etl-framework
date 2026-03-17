@@ -31,6 +31,8 @@ def repair_csv_row_with_next(
         return _repair_maaocdtl_detail_row(row, expected_column_count), False
     if repair_strategy == "porecline_description_merge":
         return _repair_porecline_description_row(row, expected_column_count), False
+    if repair_strategy == "povagrmtln_quote_repair":
+        return _repair_povagrmtln_quote_row(row, expected_column_count), False
     if repair_strategy == "mainvdtl_description_stitch":
         return _repair_mainvdtl_description_row(row, expected_column_count, next_row)
 
@@ -274,6 +276,49 @@ def _repair_porecline_description_row(
             + tail_values
             + row[41:]
         )
+        if len(repaired_row) == expected_column_count:
+            return repaired_row
+
+    return None
+
+
+def _repair_povagrmtln_quote_row(
+    row: list[str], expected_column_count: int
+) -> list[str] | None:
+    if len(row) == expected_column_count - 3:
+        merged_ven_item = row[7]
+        if ",,," in merged_ven_item:
+            ven_item, description = merged_ven_item.split(",,,", 1)
+            repaired_row = row[:7] + [ven_item.rstrip('"'), "", "", description.strip('"')] + row[8:]
+            if len(repaired_row) == expected_column_count:
+                return repaired_row
+
+        merged_value = row[10]
+        if merged_value.count(",") >= 3:
+            description, description2, base_cost, cost_option = merged_value.rsplit(",", 3)
+            repaired_row = (
+                row[:10]
+                + [description.rstrip('"'), description2, base_cost, cost_option.strip('"')]
+                + row[11:]
+            )
+            if len(repaired_row) == expected_column_count:
+                return repaired_row
+
+    if len(row) == expected_column_count - 1:
+        merged_value = row[10]
+        if "," in merged_value:
+            description, description2 = merged_value.rsplit(",", 1)
+            repaired_row = row[:10] + [description.rstrip('"'), description2.strip('"')] + row[11:]
+            if len(repaired_row) == expected_column_count:
+                return repaired_row
+
+    if len(row) == expected_column_count + 1:
+        repaired_row = row[:10] + [",".join(row[10:12])] + row[12:]
+        if len(repaired_row) == expected_column_count:
+            return repaired_row
+
+    if len(row) == expected_column_count + 3:
+        repaired_row = row[:10] + [",".join(row[10:14])] + row[14:]
         if len(repaired_row) == expected_column_count:
             return repaired_row
 

@@ -7,13 +7,14 @@ from src.logger import get_logger
 logger = get_logger()
 
 
-def profile_csv_file(profile_config: dict, run_id: str | None = None) -> dict:
+def profile_csv_file(
+    profile_config: dict,
+    run_id: str | None = None,
+    enforce_malformed_threshold: bool = True,
+) -> dict:
     source_file = Path(profile_config["source_file"])
     delimiter = profile_config["delimiter"]
     has_header = profile_config["has_header"]
-    column_mappings = profile_config["column_mappings"]
-    required_columns = profile_config.get("required_columns", list(column_mappings.keys()))
-    required_non_null_columns = profile_config.get("required_non_null_columns", [])
     max_malformed_rows = profile_config.get("max_malformed_rows", 0)
     row_repair_strategy = profile_config.get("row_repair_strategy")
     prefix = f"[run_id={run_id}] " if run_id else ""
@@ -40,18 +41,9 @@ def profile_csv_file(profile_config: dict, run_id: str | None = None) -> dict:
                 if column and actual_columns.count(column) > 1
             }
         )
-        missing = [col for col in required_columns if col not in actual_columns]
-
-        if missing:
-            raise ValueError(
-                f"Pre-load profile failed: missing required columns in {source_file}: {missing}"
-            )
-
-        blank_required_counts = {column: 0 for column in required_non_null_columns}
-        required_indexes = {
-            column: actual_columns.index(column)
-            for column in required_non_null_columns
-            if column in actual_columns
+        column_length_profile = {
+            column: _build_initial_column_profile(index + 1)
+            for index, column in enumerate(actual_columns)
         }
         expected_column_count = len(actual_columns)
         data_row_count = 0
@@ -66,14 +58,29 @@ def profile_csv_file(profile_config: dict, run_id: str | None = None) -> dict:
 
             data_row_count += 1
 
-            for column, index in required_indexes.items():
-                if not (repaired_row[index] or "").strip():
-                    blank_required_counts[column] += 1
+            for column_index, column_name in enumerate(actual_columns):
+                value = (repaired_row[column_index] or "").strip()
+                profile = column_length_profile[column_name]
+
+                if value == "":
+                    profile["blank_row_count"] += 1
+                    continue
+
+                profile["non_null_row_count"] += 1
+                value_length = len(value)
+                current_max = profile["max_string_length"]
+
+                if current_max is None or value_length > current_max:
+                    profile["max_string_length"] = value_length
+
+                _update_profile_values(profile, value)
 
     if data_row_count == 0:
         raise ValueError(f"Pre-load profile failed: CSV file has no data rows: {source_file}")
 
-    if malformed_row_count > max_malformed_rows:
+    malformed_threshold_exceeded = malformed_row_count > max_malformed_rows
+
+    if malformed_threshold_exceeded and enforce_malformed_threshold:
         raise ValueError(
             f"Pre-load profile failed: malformed row count {malformed_row_count} exceeds "
             f"allowed threshold {max_malformed_rows} in {source_file}"
@@ -91,19 +98,66 @@ def profile_csv_file(profile_config: dict, run_id: str | None = None) -> dict:
             f"{malformed_row_count}"
         )
 
-    blank_required_warnings = {
-        column: count for column, count in blank_required_counts.items() if count > 0
+    finalized_column_profile = {
+        column_name: _finalize_column_profile(profile)
+        for column_name, profile in column_length_profile.items()
     }
-    for column, count in blank_required_warnings.items():
-        logger.warning(
-            f"{prefix}Pre-load profile warning: blank values found in required column "
-            f"'{column}' in {source_file}: {count}"
-        )
 
     return {
         "source_file": str(source_file),
+        "source_folder_path": str(source_file.parent),
         "row_count": data_row_count,
         "malformed_row_count": malformed_row_count,
+        "max_malformed_rows": max_malformed_rows,
+        "malformed_threshold_exceeded": malformed_threshold_exceeded,
         "duplicate_headers": duplicate_headers,
-        "blank_required_counts": blank_required_counts,
+        "column_length_profile": finalized_column_profile,
+    }
+
+
+def _build_initial_column_profile(ordinal_position: int) -> dict[str, int | bool | str | None]:
+    return {
+        "ordinal_position": ordinal_position,
+        "minimum_non_null_value": None,
+        "maximum_non_null_value": None,
+        "max_string_length": None,
+        "blank_row_count": 0,
+        "non_null_row_count": 0,
+    }
+
+
+def _update_profile_values(profile: dict[str, int | bool | str | None], value: str) -> None:
+    normalized = value.strip()
+    current_minimum_value = profile["minimum_non_null_value"]
+    current_maximum_value = profile["maximum_non_null_value"]
+
+    if current_minimum_value is None or normalized < current_minimum_value:
+        profile["minimum_non_null_value"] = normalized
+
+    if current_maximum_value is None or normalized > current_maximum_value:
+        profile["maximum_non_null_value"] = normalized
+
+
+def _finalize_column_profile(
+    profile: dict[str, int | str | None]
+) -> dict[str, int | str | None]:
+    blank_row_count = int(profile["blank_row_count"] or 0)
+    non_null_row_count = int(profile["non_null_row_count"] or 0)
+    max_string_length = profile["max_string_length"]
+
+    nullable = blank_row_count > 0
+    nullability = "NULL" if nullable else "NOT NULL"
+
+    defined_sql_type = "VARCHAR(4000)" if (max_string_length or 0) > 100 else "VARCHAR(100)"
+
+    return {
+        "ordinal_position": int(profile["ordinal_position"] or 0),
+        "minimum_non_null_value": profile["minimum_non_null_value"],
+        "maximum_non_null_value": profile["maximum_non_null_value"],
+        "max_string_length": max_string_length,
+        "blank_row_count": blank_row_count,
+        "non_null_row_count": non_null_row_count,
+        "nullable_flag": 1 if nullable else 0,
+        "nullability": nullability,
+        "defined_sql_type": defined_sql_type,
     }

@@ -29,8 +29,6 @@ Use this template before adding a new pipeline for an inbound ERP file. The goal
 - Natural business key:
 
 ### Profiling Rules
-- Required columns:
-- Required non-null columns:
 - Column mappings:
 
 ```json
@@ -80,8 +78,6 @@ Use this template before adding a new pipeline for an inbound ERP file. The goal
 - Natural business key: `CustomerID`
 
 ### Profiling Rules
-- Required columns: `CustomerID`, `FullName`, `City`, `LoadDate`
-- Required non-null columns: `CustomerID`, `FullName`, `LoadDate`
 - Column mappings:
 
 ```json
@@ -135,8 +131,6 @@ Use this template before adding a new pipeline for an inbound ERP file. The goal
 - Natural business key: `VendorID`
 
 ### Profiling Rules
-- Required columns: `VendorID`, `VendorName`, `City`, `LoadDate`
-- Required non-null columns: `VendorID`, `VendorName`, `LoadDate`
 - Column mappings:
 
 ```json
