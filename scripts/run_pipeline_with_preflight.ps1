@@ -183,16 +183,6 @@ function Get-CommandArgs {
 
     $args = @("-u", "-m", "src.run_customer_pipeline")
 
-    if ($RunAll) {
-        $args += "--all"
-    }
-    elseif ($PipelineName) {
-        $args += $PipelineName
-    }
-    else {
-        throw "Provide -PipelineName when -All:`$false."
-    }
-
     if ($ProfileOnly) {
         $args += "--profile-only"
     }
@@ -200,6 +190,17 @@ function Get-CommandArgs {
     if ($RunAll -and $MaxParallelPipelines -gt 1) {
         $args += "--max-parallel-pipelines"
         $args += [string]$MaxParallelPipelines
+    }
+
+    if ($RunAll) {
+        $args += "--"
+        $args += "--all"
+    }
+    elseif ($PipelineName) {
+        $args += $PipelineName
+    }
+    else {
+        throw "Provide -PipelineName when -All:`$false."
     }
 
     return $args
