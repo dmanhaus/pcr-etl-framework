@@ -1,3 +1,6 @@
+from datetime import datetime
+
+from src.audit_logger import insert_load_execution_log
 from src.db_connection import get_connection
 from src.logger import get_logger
 
@@ -7,6 +10,7 @@ logger = get_logger()
 def load_raw_to_staging(
     source_table: str,
     staging_table: str,
+    pipeline_name: str | None = None,
     run_id: str | None = None,
 ) -> None:
     prefix = f"[run_id={run_id}] " if run_id else ""
@@ -30,6 +34,7 @@ def load_raw_to_staging(
     schema_name, object_name = staging_table.split(".", maxsplit=1)
 
     conn = get_connection()
+    started_at = datetime.now()
     try:
         cursor = conn.cursor()
         logger.info(f"{prefix}Rebuilding staging table {staging_table} from {source_table}")
@@ -50,9 +55,38 @@ def load_raw_to_staging(
             """
         )
         conn.commit()
+        finished_at = datetime.now()
+        row_count = _get_table_row_count(cursor, staging_table)
+        insert_load_execution_log(
+            run_id=run_id,
+            pipeline_name=pipeline_name,
+            table_name=staging_table,
+            source_file=source_table,
+            load_method="RAW_TO_STG",
+            load_status="SUCCESS",
+            chunk_row_count=row_count,
+            started_at=started_at,
+            finished_at=finished_at,
+            duration_ms=int((finished_at - started_at).total_seconds() * 1000),
+            detail_message=f"Rebuilt {staging_table} from {source_table}.",
+        )
         logger.info(f"{prefix}Loaded staging table {staging_table} from {source_table}")
     except Exception as e:
         conn.rollback()
+        finished_at = datetime.now()
+        insert_load_execution_log(
+            run_id=run_id,
+            pipeline_name=pipeline_name,
+            table_name=staging_table,
+            source_file=source_table,
+            load_method="RAW_TO_STG",
+            load_status="FAILED",
+            chunk_row_count=0,
+            started_at=started_at,
+            finished_at=finished_at,
+            duration_ms=int((finished_at - started_at).total_seconds() * 1000),
+            detail_message=str(e),
+        )
         logger.exception(f"{prefix}Failed loading staging table {staging_table}")
         raise RuntimeError(
             f"Staging load failed for {staging_table} from {source_table}: {e}"
@@ -97,6 +131,12 @@ def _get_latest_column_profiles(source_table: str) -> list[dict[str, str]]:
         ]
     finally:
         conn.close()
+
+
+def _get_table_row_count(cursor, table_name: str) -> int:
+    cursor.execute(f"SELECT COUNT(*) FROM {table_name}")
+    row = cursor.fetchone()
+    return int(row[0]) if row else 0
 
 
 def _build_select_expression(column_name: str, defined_sql_type: str) -> str:

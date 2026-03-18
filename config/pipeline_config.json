@@ -70,7 +70,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Apcompany"
   },
   "Povendor": {
     "source_table": "raw.Povendor",
@@ -193,7 +194,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Povendor"
   },
   "Apvenclass": {
     "source_table": "raw.Apvenclass",
@@ -245,7 +247,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Apvenclass"
   },
   "Apvenloc": {
     "source_table": "raw.Apvenloc",
@@ -379,7 +382,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Apvenloc"
   },
   "Apvenmast": {
     "source_table": "raw.Apvenmast",
@@ -575,7 +579,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Apvenmast"
   },
   "Poreturnhd": {
     "source_table": "raw.Poreturnhd",
@@ -683,7 +688,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Poreturnhd"
   },
   "Povagrmthd": {
     "source_table": "raw.Povagrmthd",
@@ -813,7 +819,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Povagrmthd"
   },
   "Pomessage": {
     "source_table": "raw.Pomessage",
@@ -867,7 +874,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Pomessage"
   },
   "Poreturnln": {
     "source_table": "raw.Poreturnln",
@@ -1031,7 +1039,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Poreturnln"
   },
   "Poitemven": {
     "source_table": "raw.Poitemven",
@@ -1071,7 +1080,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Poitemven"
   },
   "Itemmast": {
     "source_table": "raw.Itemmast",
@@ -1278,7 +1288,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Itemmast"
   },
   "Itemloc": {
     "source_table": "raw.Itemloc",
@@ -1409,7 +1420,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Itemloc"
   },
   "Cbcheck": {
     "source_table": "raw.Cbcheck",
@@ -1470,7 +1482,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Cbcheck"
   },
   "Apvenaddr": {
     "source_table": "raw.Apvenaddr",
@@ -1517,7 +1530,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Apvenaddr"
   },
   "Poaocdtl": {
     "source_table": "raw.Poaocdtl",
@@ -1604,7 +1618,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Poaocdtl"
   },
   "Maaocdtl": {
     "source_table": "raw.Maaocdtl",
@@ -1701,7 +1716,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Maaocdtl"
   },
   "Povagrmtln": {
     "source_table": "raw.Povagrmtln",
@@ -1887,7 +1903,8 @@
       "has_header": true,
       "delimiter": ",",
       "row_repair_strategy": "povagrmtln_quote_repair"
-    }
+    },
+    "staging_table": "stg.Povagrmtln"
   },
   "Cbtrans": {
     "source_table": "raw.Cbtrans",
@@ -1978,7 +1995,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Cbtrans"
   },
   "Poreceive": {
     "source_table": "raw.Poreceive",
@@ -2057,7 +2075,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Poreceive"
   },
   "Purchorder": {
     "source_table": "raw.Purchorder",
@@ -2259,7 +2278,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Purchorder"
   },
   "Apdistrib": {
     "source_table": "raw.Apdistrib",
@@ -2359,7 +2379,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Apdistrib"
   },
   "Apinvoice": {
     "source_table": "raw.Apinvoice",
@@ -2563,7 +2584,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Apinvoice"
   },
   "Appayment": {
     "source_table": "raw.Appayment",
@@ -2674,7 +2696,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Appayment"
   },
   "Porecline": {
     "source_table": "raw.Porecline",
@@ -2786,7 +2809,8 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Porecline"
   },
   "Mainvdtl": {
     "source_table": "raw.Mainvdtl",
@@ -2900,6 +2924,7 @@
       "max_malformed_rows": 0,
       "has_header": true,
       "delimiter": ","
-    }
+    },
+    "staging_table": "stg.Mainvdtl"
   }
 }

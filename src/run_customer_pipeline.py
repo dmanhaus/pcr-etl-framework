@@ -182,6 +182,7 @@ def run_pipeline(pipeline_name: str, profile_only: bool = False) -> None:
             load_raw_to_staging(
                 source_table=source_table,
                 staging_table=staging_table,
+                pipeline_name=pipeline_name,
                 run_id=run_id,
             )
 
