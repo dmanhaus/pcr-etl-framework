@@ -18,6 +18,7 @@ from src.audit_logger import (
 from src.preload_profiler import profile_csv_file
 from src.csv_loader import load_csv_to_table
 from src.stg_loader import load_raw_to_staging
+from src.zen_loader import append_staging_to_zen
 
 logger = get_logger()
 MAX_PARALLEL_PIPELINES_CAP = 4
@@ -192,6 +193,20 @@ def run_pipeline(pipeline_name: str, profile_only: bool = False) -> None:
                 raise ValueError(f"Validation failed for {pipeline_name}")
 
             source_count, target_count = get_row_counts(source_table, staging_table, run_id=run_id)
+
+            if target_table:
+                logger.info(f"[run_id={run_id}] Appending zen table for {pipeline_name}")
+                inserted_row_count = append_staging_to_zen(
+                    staging_table=staging_table,
+                    zen_table=target_table,
+                    pipeline_name=pipeline_name,
+                    run_id=run_id,
+                )
+                logger.info(
+                    f"[run_id={run_id}] Appended {inserted_row_count} rows from "
+                    f"{staging_table} into {target_table}"
+                )
+                target_count = get_row_count(target_table)
 
             update_pipeline_run_end(
                 run_id=run_id,
