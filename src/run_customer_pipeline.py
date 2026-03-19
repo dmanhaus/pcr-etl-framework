@@ -11,6 +11,7 @@ from src.config_loader import load_pipeline_config
 from src.logger import get_logger
 from src.audit_logger import (
     insert_column_profile_rows,
+    insert_load_execution_log,
     insert_pipeline_run_start,
     insert_table_row_count,
     update_pipeline_run_end,
@@ -18,6 +19,7 @@ from src.audit_logger import (
 from src.preload_profiler import profile_csv_file
 from src.csv_loader import load_csv_to_table
 from src.stg_loader import load_raw_to_staging
+from src.pipeline_summary import write_pipeline_run_summary_csv, write_pipeline_runs_summary_csv
 from src.zen_loader import append_staging_to_zen
 
 logger = get_logger()
@@ -72,7 +74,83 @@ def _format_duration(total_seconds: int) -> str:
     return f"{minutes:02}:{seconds:02}"
 
 
-def run_pipeline(pipeline_name: str, profile_only: bool = False) -> None:
+def _write_summary_csv(run_id: str) -> None:
+    try:
+        summary_path = write_pipeline_run_summary_csv(run_id)
+        logger.info(f"[run_id={run_id}] Wrote pipeline summary CSV: {summary_path}")
+    except Exception:
+        logger.exception(f"[run_id={run_id}] Failed writing pipeline summary CSV")
+
+
+def _write_batch_summary_csv(
+    run_ids: list[str],
+    batch_start_time: datetime,
+    profile_only: bool,
+) -> None:
+    try:
+        summary_path = write_pipeline_runs_summary_csv(
+            run_ids=run_ids,
+            base_name=(
+                f"pipeline_runs_{batch_start_time.date().isoformat()}_profile_summary"
+                if profile_only
+                else f"pipeline_runs_{batch_start_time.date().isoformat()}_summary"
+            ),
+        )
+        logger.info(f"Wrote batch summary CSV: {summary_path}")
+    except Exception:
+        logger.exception("Failed writing batch summary CSV")
+
+
+def _run_sql_step_with_audit(
+    file_path,
+    table_name: str,
+    source_name: str | None,
+    load_method: str,
+    pipeline_name: str,
+    run_id: str,
+) -> int:
+    started_at = datetime.now()
+    try:
+        run_sql_file(file_path, run_id=run_id)
+        row_count = get_row_count(table_name)
+        finished_at = datetime.now()
+        insert_load_execution_log(
+            run_id=run_id,
+            pipeline_name=pipeline_name,
+            table_name=table_name,
+            source_file=source_name,
+            load_method=load_method,
+            load_status="SUCCESS",
+            chunk_row_count=row_count,
+            started_at=started_at,
+            finished_at=finished_at,
+            duration_ms=int((finished_at - started_at).total_seconds() * 1000),
+            detail_message=f"Executed SQL file {file_path.name}.",
+        )
+        return row_count
+    except Exception as exc:
+        finished_at = datetime.now()
+        insert_load_execution_log(
+            run_id=run_id,
+            pipeline_name=pipeline_name,
+            table_name=table_name,
+            source_file=source_name,
+            load_method=load_method,
+            load_status="FAILED",
+            chunk_row_count=0,
+            started_at=started_at,
+            finished_at=finished_at,
+            duration_ms=int((finished_at - started_at).total_seconds() * 1000),
+            detail_message=str(exc),
+        )
+        raise
+
+
+def run_pipeline(
+    pipeline_name: str,
+    profile_only: bool = False,
+    write_individual_summary: bool = True,
+) -> str:
     run_id = str(uuid.uuid4())[:8]
     start_time = datetime.now()
 
@@ -105,15 +183,34 @@ def run_pipeline(pipeline_name: str, profile_only: bool = False) -> None:
         # Run inbound CSV pre-load checks before any staging SQL executes
         if "preload_profile" in pipeline:
             logger.info(f"[run_id={run_id}] Running pre-load profile for {pipeline_name}")
+            profile_started_at = datetime.now()
             profile_result = profile_csv_file(
                 pipeline["preload_profile"],
                 run_id=run_id,
                 enforce_malformed_threshold=not profile_only,
             )
+            profile_finished_at = datetime.now()
+            insert_load_execution_log(
+                run_id=run_id,
+                pipeline_name=pipeline_name,
+                table_name=source_table,
+                source_file=profile_result["source_file"],
+                load_method="PRELOAD_PROFILE",
+                load_status="SUCCESS",
+                chunk_row_count=profile_result["row_count"],
+                started_at=profile_started_at,
+                finished_at=profile_finished_at,
+                duration_ms=int((profile_finished_at - profile_started_at).total_seconds() * 1000),
+                detail_message=(
+                    f"Profiled CSV with {profile_result['repaired_row_count']} repaired "
+                    f"rows and {profile_result['malformed_row_count']} malformed rows."
+                ),
+            )
             logger.info(
                 f"[run_id={run_id}] Pre-load profile complete: "
                 f"rows={profile_result['row_count']}, "
-                f"malformed_rows={profile_result['malformed_row_count']}"
+                f"malformed_rows={profile_result['malformed_row_count']}, "
+                f"repaired_rows={profile_result['repaired_row_count']}"
             )
             if profile_result["malformed_threshold_exceeded"]:
                 logger.warning(
@@ -131,6 +228,7 @@ def run_pipeline(pipeline_name: str, profile_only: bool = False) -> None:
                 count_stage="PRELOAD_CSV",
                 row_count=profile_result["row_count"],
                 malformed_row_count=profile_result["malformed_row_count"],
+                repaired_row_count=profile_result["repaired_row_count"],
                 captured_at=datetime.now(),
             )
             insert_column_profile_rows(
@@ -146,7 +244,8 @@ def run_pipeline(pipeline_name: str, profile_only: bool = False) -> None:
             logger.info(
                 f"[run_id={run_id}] Saved pre-load CSV counts for {source_table}: "
                 f"proper_rows={profile_result['row_count']}, "
-                f"malformed_rows={profile_result['malformed_row_count']}"
+                f"malformed_rows={profile_result['malformed_row_count']}, "
+                f"repaired_rows={profile_result['repaired_row_count']}"
             )
             if profile_only:
                 profile_status = (
@@ -170,12 +269,26 @@ def run_pipeline(pipeline_name: str, profile_only: bool = False) -> None:
                     f"[run_id={run_id}] Profile-only mode complete for pipeline: "
                     f"{pipeline_name}"
                 )
-                return
+                if write_individual_summary:
+                    _write_summary_csv(run_id)
+                return run_id
             logger.info(f"[run_id={run_id}] Loading inbound CSV into {source_table}")
-            load_csv_to_table(
+            raw_load_result = load_csv_to_table(
                 table_name=source_table,
                 profile_config=pipeline["preload_profile"],
                 run_id=run_id,
+            )
+            insert_table_row_count(
+                run_id=run_id,
+                pipeline_name=pipeline_name,
+                table_name=source_table,
+                source_file=raw_load_result["source_file"],
+                source_folder_path=raw_load_result["source_folder_path"],
+                count_stage="RAW_LOAD",
+                row_count=raw_load_result["inserted_row_count"],
+                malformed_row_count=raw_load_result["malformed_row_count"],
+                repaired_row_count=raw_load_result["repaired_row_count"],
+                captured_at=datetime.now(),
             )
 
         if staging_table and not staging_sql_file:
@@ -193,6 +306,17 @@ def run_pipeline(pipeline_name: str, profile_only: bool = False) -> None:
                 raise ValueError(f"Validation failed for {pipeline_name}")
 
             source_count, target_count = get_row_counts(source_table, staging_table, run_id=run_id)
+            insert_table_row_count(
+                run_id=run_id,
+                pipeline_name=pipeline_name,
+                table_name=staging_table,
+                source_file=source_table,
+                count_stage="STAGING_LOAD",
+                row_count=target_count,
+                malformed_row_count=0,
+                repaired_row_count=0,
+                captured_at=datetime.now(),
+            )
 
             if target_table:
                 logger.info(f"[run_id={run_id}] Appending zen table for {pipeline_name}")
@@ -207,6 +331,17 @@ def run_pipeline(pipeline_name: str, profile_only: bool = False) -> None:
                     f"{staging_table} into {target_table}"
                 )
                 target_count = get_row_count(target_table)
+                insert_table_row_count(
+                    run_id=run_id,
+                    pipeline_name=pipeline_name,
+                    table_name=target_table,
+                    source_file=staging_table,
+                    count_stage="TARGET_LOAD",
+                    row_count=inserted_row_count,
+                    malformed_row_count=0,
+                    repaired_row_count=0,
+                    captured_at=datetime.now(),
+                )
 
             update_pipeline_run_end(
                 run_id=run_id,
@@ -220,10 +355,22 @@ def run_pipeline(pipeline_name: str, profile_only: bool = False) -> None:
                 f"[run_id={run_id}] Raw-to-staging load completed successfully for pipeline: "
                 f"{pipeline_name}"
             )
-            return
+            if write_individual_summary:
+                _write_summary_csv(run_id)
+            return run_id
 
         if not staging_sql_file:
             source_count = get_row_count(source_table)
+            insert_table_row_count(
+                run_id=run_id,
+                pipeline_name=pipeline_name,
+                table_name=source_table,
+                count_stage="RAW_LOAD",
+                row_count=source_count,
+                malformed_row_count=0,
+                repaired_row_count=0,
+                captured_at=datetime.now(),
+            )
             update_pipeline_run_end(
                 run_id=run_id,
                 end_time=datetime.now(),
@@ -235,13 +382,22 @@ def run_pipeline(pipeline_name: str, profile_only: bool = False) -> None:
             logger.info(
                 f"[run_id={run_id}] Raw load completed successfully for pipeline: {pipeline_name}"
             )
-            return
+            if write_individual_summary:
+                _write_summary_csv(run_id)
+            return run_id
 
         stg_file = SQL_DIR / staging_sql_file
         target_sql_file = SQL_DIR / target_sql_name if target_sql_name else None
 
         logger.info(f"[run_id={run_id}] Loading staging table for {pipeline_name}")
-        run_sql_file(stg_file, run_id=run_id)
+        _run_sql_step_with_audit(
+            file_path=stg_file,
+            table_name=staging_table,
+            source_name=source_table,
+            load_method="SQL_TO_STG",
+            pipeline_name=pipeline_name,
+            run_id=run_id,
+        )
 
         logger.info(f"[run_id={run_id}] Validating {source_table} -> {staging_table} row counts")
         if not validate_row_match(source_table, staging_table, run_id=run_id):
@@ -249,10 +405,39 @@ def run_pipeline(pipeline_name: str, profile_only: bool = False) -> None:
             raise ValueError(f"Validation failed for {pipeline_name}")
 
         source_count, target_count = get_row_counts(source_table, staging_table, run_id=run_id)
+        insert_table_row_count(
+            run_id=run_id,
+            pipeline_name=pipeline_name,
+            table_name=staging_table,
+            source_file=source_table,
+            count_stage="STAGING_LOAD",
+            row_count=target_count,
+            malformed_row_count=0,
+            repaired_row_count=0,
+            captured_at=datetime.now(),
+        )
 
         if target_sql_file is not None:
             logger.info(f"[run_id={run_id}] Loading target table for {pipeline_name}")
-            run_sql_file(target_sql_file, run_id=run_id)
+            target_count = _run_sql_step_with_audit(
+                file_path=target_sql_file,
+                table_name=target_table,
+                source_name=staging_table,
+                load_method="SQL_TO_TARGET",
+                pipeline_name=pipeline_name,
+                run_id=run_id,
+            )
+            insert_table_row_count(
+                run_id=run_id,
+                pipeline_name=pipeline_name,
+                table_name=target_table,
+                source_file=staging_table,
+                count_stage="TARGET_LOAD",
+                row_count=target_count,
+                malformed_row_count=0,
+                repaired_row_count=0,
+                captured_at=datetime.now(),
+            )
 
         update_pipeline_run_end(
             run_id=run_id,
@@ -264,6 +449,9 @@ def run_pipeline(pipeline_name: str, profile_only: bool = False) -> None:
         )
 
         logger.info(f"[run_id={run_id}] Pipeline completed successfully: {pipeline_name}")
+        if write_individual_summary:
+            _write_summary_csv(run_id)
+        return run_id
 
     except Exception as e:
         update_pipeline_run_end(
@@ -275,6 +463,8 @@ def run_pipeline(pipeline_name: str, profile_only: bool = False) -> None:
             error_message=str(e),
         )
         logger.exception(f"[run_id={run_id}] Pipeline failed: {pipeline_name}")
+        if write_individual_summary:
+            _write_summary_csv(run_id)
         raise
 
 
@@ -298,6 +488,7 @@ def _run_pipeline_batch(
 ) -> None:
     total_pipelines = len(pipeline_names)
     failed_pipelines: list[str] = []
+    completed_run_ids: list[str] = []
     mode_label = "profile-only" if profile_only else "full-load"
     batch_start_time = datetime.now()
     parallelism = _normalize_parallelism(max_parallel_pipelines, total_pipelines)
@@ -318,7 +509,12 @@ def _run_pipeline_batch(
                 f"({mode_label}) - {pipeline_name}"
             )
             try:
-                run_pipeline(pipeline_name, profile_only=profile_only)
+                run_id = run_pipeline(
+                    pipeline_name,
+                    profile_only=profile_only,
+                    write_individual_summary=False,
+                )
+                completed_run_ids.append(run_id)
                 _print_batch_progress(
                     index,
                     total_pipelines,
@@ -347,7 +543,7 @@ def _run_pipeline_batch(
         )
         next_index = 0
         completed_pipelines = 0
-        active_futures: dict[Future[None], tuple[str, datetime, int]] = {}
+        active_futures: dict[Future[str], tuple[str, datetime, int]] = {}
 
         with ThreadPoolExecutor(max_workers=parallelism) as executor:
             while next_index < len(pipeline_names) and len(active_futures) < parallelism:
@@ -369,7 +565,8 @@ def _run_pipeline_batch(
                     pipeline_name, pipeline_start_time, pipeline_order = active_futures.pop(future)
                     completed_pipelines += 1
                     try:
-                        future.result()
+                        run_id = future.result()
+                        completed_run_ids.append(run_id)
                         _print_batch_progress(
                             completed_pipelines,
                             total_pipelines,
@@ -410,6 +607,13 @@ def _run_pipeline_batch(
                             active_futures=active_futures,
                         )
 
+    if completed_run_ids:
+        _write_batch_summary_csv(
+            run_ids=completed_run_ids,
+            batch_start_time=batch_start_time,
+            profile_only=profile_only,
+        )
+
     if failed_pipelines:
         raise RuntimeError(
             "Batch completed with failures for pipelines: "
@@ -426,7 +630,7 @@ def _submit_next_pipeline(
     total_pipelines: int,
     next_index: int,
     completed_pipelines: int,
-    active_futures: dict[Future[None], tuple[str, datetime, int]],
+    active_futures: dict[Future[str], tuple[str, datetime, int]],
 ) -> int:
     pipeline_name = pipeline_names[next_index]
     pipeline_order = next_index + 1
@@ -443,7 +647,7 @@ def _submit_next_pipeline(
         f"Batch progress: {pipeline_order} of {total_pipelines} pipelines "
         f"({mode_label}) - {pipeline_name}"
     )
-    future = executor.submit(run_pipeline, pipeline_name, profile_only)
+    future = executor.submit(run_pipeline, pipeline_name, profile_only, False)
     active_futures[future] = (pipeline_name, pipeline_start_time, pipeline_order)
     return next_index + 1
 

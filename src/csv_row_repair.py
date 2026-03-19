@@ -83,7 +83,8 @@ def iter_repaired_csv_rows(
             pending_row = next_row
             pending_row_number = next_row_number
 
-        yield row_number, repaired_row
+        was_repaired = repaired_row is not None and len(row) != expected_column_count
+        yield row_number, repaired_row, was_repaired
 
 
 def _repair_pomessage_comment_row(

@@ -18,6 +18,7 @@ def _ensure_table_row_count_log_exists(cursor) -> None:
                 CountStage VARCHAR(50) NOT NULL,
                 ProperRowCount INT NOT NULL,
                 MalformedRowCount INT NOT NULL,
+                RepairedRowCount INT NOT NULL CONSTRAINT DF_TableRowCountLog_RepairedRowCount DEFAULT (0),
                 CapturedAt DATETIME2 NOT NULL
             );
         END
@@ -26,6 +27,13 @@ def _ensure_table_row_count_log_exists(cursor) -> None:
         BEGIN
             ALTER TABLE audit.TableRowCountLog
             ADD SourceFolderPath VARCHAR(4000) NULL;
+        END
+
+        IF COL_LENGTH('audit.TableRowCountLog', 'RepairedRowCount') IS NULL
+        BEGIN
+            ALTER TABLE audit.TableRowCountLog
+            ADD RepairedRowCount INT NOT NULL
+                CONSTRAINT DF_TableRowCountLog_RepairedRowCount DEFAULT (0);
         END
         """
     )
@@ -228,6 +236,7 @@ def insert_table_row_count(
     row_count: int,
     malformed_row_count: int,
     captured_at: datetime,
+    repaired_row_count: int = 0,
     source_file: str | None = None,
     source_folder_path: str | None = None,
 ) -> None:
@@ -247,9 +256,10 @@ def insert_table_row_count(
                     CountStage,
                     ProperRowCount,
                     MalformedRowCount,
+                    RepairedRowCount,
                     CapturedAt
                 )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             run_id,
             pipeline_name,
@@ -259,6 +269,7 @@ def insert_table_row_count(
             count_stage,
             row_count,
             malformed_row_count,
+            repaired_row_count,
             captured_at,
         )
         conn.commit()

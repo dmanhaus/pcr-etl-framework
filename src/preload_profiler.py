@@ -48,8 +48,9 @@ def profile_csv_file(
         expected_column_count = len(actual_columns)
         data_row_count = 0
         malformed_row_count = 0
+        repaired_row_count = 0
 
-        for _, repaired_row in iter_repaired_csv_rows(
+        for _, repaired_row, was_repaired in iter_repaired_csv_rows(
             reader, expected_column_count, row_repair_strategy
         ):
             if repaired_row is None:
@@ -57,6 +58,8 @@ def profile_csv_file(
                 continue
 
             data_row_count += 1
+            if was_repaired:
+                repaired_row_count += 1
 
             for column_index, column_name in enumerate(actual_columns):
                 value = (repaired_row[column_index] or "").strip()
@@ -108,6 +111,7 @@ def profile_csv_file(
         "source_folder_path": str(source_file.parent),
         "row_count": data_row_count,
         "malformed_row_count": malformed_row_count,
+        "repaired_row_count": repaired_row_count,
         "max_malformed_rows": max_malformed_rows,
         "malformed_threshold_exceeded": malformed_threshold_exceeded,
         "duplicate_headers": duplicate_headers,

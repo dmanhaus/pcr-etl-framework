@@ -61,7 +61,7 @@ class BcpLoadError(RuntimeError):
         self.diagnostics = diagnostics
 
 
-def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None = None) -> None:
+def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None = None) -> dict[str, int | str]:
     global BCP_DISABLED_REASON
     BCP_DISABLED_REASON = None
 
@@ -128,6 +128,7 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
 
         inserted_row_count = 0
         malformed_row_count = 0
+        repaired_row_count = 0
 
         cursor.execute(f"TRUNCATE TABLE {schema_name}.{object_name}")
         # bcp runs through a separate connection, so the truncate must be committed
@@ -136,7 +137,7 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
 
         for input_file in input_files:
             load_timestamp = datetime.now()
-            inserted_count, malformed_count = _load_chunk_with_bcp(
+            inserted_count, malformed_count, repaired_count = _load_chunk_with_bcp(
                 cursor=cursor,
                 table_name=table_name,
                 target_columns=target_columns,
@@ -153,6 +154,7 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
             )
             inserted_row_count += inserted_count
             malformed_row_count += malformed_count
+            repaired_row_count += repaired_count
 
         _normalize_loaded_raw_columns(cursor, schema_name, object_name, target_columns)
 
@@ -168,6 +170,13 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
             )
 
         logger.info(f"{prefix}Loaded {inserted_row_count} rows from {source_file} into {table_name}")
+        return {
+            "source_file": source_file_string,
+            "source_folder_path": str(source_file.parent),
+            "inserted_row_count": inserted_row_count,
+            "malformed_row_count": malformed_row_count,
+            "repaired_row_count": repaired_row_count,
+        }
 
     except Exception as e:
         conn.rollback()
@@ -206,7 +215,7 @@ def _load_chunk_with_bcp(
     source_file_string: str,
     run_id: str | None,
     prefix: str,
-) -> tuple[int, int]:
+) -> tuple[int, int, int]:
     global BCP_DISABLED_REASON
     if not has_header:
         raise ValueError("Raw load failed: CSV loading requires has_header=True.")
@@ -223,6 +232,7 @@ def _load_chunk_with_bcp(
         load_timestamp_text = load_timestamp.strftime("%Y-%m-%d %H:%M:%S")
         row_count = 0
         malformed_row_count = 0
+        repaired_row_count = 0
         expected_column_count = len(header)
 
         with NamedTemporaryFile(
@@ -235,7 +245,7 @@ def _load_chunk_with_bcp(
         ) as bulk_file:
             bulk_file_path = Path(bulk_file.name)
             try:
-                for row_number, repaired_row in iter_repaired_csv_rows(
+                for row_number, repaired_row, was_repaired in iter_repaired_csv_rows(
                     reader, expected_column_count, row_repair_strategy
                 ):
                     if repaired_row is None:
@@ -246,6 +256,8 @@ def _load_chunk_with_bcp(
                                 f"exceeds allowed threshold {max_malformed_rows} in {input_file}"
                             )
                         continue
+                    if was_repaired:
+                        repaired_row_count += 1
 
                     values = [
                         _normalize_bcp_value(
@@ -261,7 +273,7 @@ def _load_chunk_with_bcp(
 
     if row_count == 0:
         os.remove(bulk_file_path)
-        return 0, malformed_row_count
+        return 0, malformed_row_count, repaired_row_count
 
     use_bcp = row_count >= BCP_MIN_ROW_COUNT and BCP_DISABLED_REASON is None
 
@@ -374,7 +386,7 @@ def _load_chunk_with_bcp(
         )
 
     os.remove(bulk_file_path)
-    return row_count, malformed_row_count
+    return row_count, malformed_row_count, repaired_row_count
 
 
 def _normalize_bcp_value(value: str | None) -> str:
@@ -788,7 +800,7 @@ def _prepare_input_files(
         chunk_paths.append(chunk_path)
         rows_in_chunk = 0
         expected_column_count = len(header)
-        for row_number, repaired_row in iter_repaired_csv_rows(
+        for row_number, repaired_row, _ in iter_repaired_csv_rows(
             reader, expected_column_count, row_repair_strategy
         ):
             if repaired_row is None:
