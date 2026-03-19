@@ -1,0 +1,408 @@
+{
+  "_global_rules": {
+    "winner_rule": "MAX(AutoId)",
+    "binary_collation_key_columns": {
+      "INVOICE": "Latin1_General_100_BIN2"
+    },
+    "notes": "For dup-out grouping and joins, compare any INVOICE key field using binary collation so visually similar but distinct Unicode characters are not treated as duplicates."
+  },
+  "zen.Apcompany": {
+    "table_name": "zen.Apcompany",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "COMPANY",
+      "DEFAULT-REF",
+      "VENDOR-GROUP"
+    ],
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Apdistrib": {
+    "table_name": "zen.Apdistrib",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "COMPANY",
+      "API-OBJ-ID",
+      "VENDOR",
+      "INVOICE",
+      "SUFFIX",
+      "DIST-SEQ-NBR"
+    ],
+    "binary_collation_key_columns": {
+      "INVOICE": "Latin1_General_100_BIN2"
+    },
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; compare INVOICE with binary collation and retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Apinvoice": {
+    "table_name": "zen.Apinvoice",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "COMPANY",
+      "VENDOR",
+      "PAY-VENDOR",
+      "INVOICE",
+      "SUFFIX",
+      "OBJ-ID"
+    ],
+    "binary_collation_key_columns": {
+      "INVOICE": "Latin1_General_100_BIN2"
+    },
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; include SUFFIX when present, compare INVOICE with binary collation, and retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Apvenaddr": {
+    "table_name": "zen.Apvenaddr",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "VENDOR-GROUP",
+      "VENDOR",
+      "LOCATION-CODE",
+      "EFFECTIVE-DATE",
+      "ADDR1",
+      "ADDR2",
+      "ADDR3",
+      "CITY-ADDR5",
+      "STATE-PROV",
+      "POSTAL-CODE",
+      "COUNTRY-CODE"
+    ],
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Apvenclass": {
+    "table_name": "zen.Apvenclass",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "VENDOR-GROUP",
+      "VEN-CLASS",
+      "DESCRIPTION",
+      "RULE-GROUP",
+      "TAX-CODE",
+      "DIST-CODE",
+      "CASH-CODE",
+      "INCOME-CODE",
+      "CURRENCY-CODE",
+      "ZERO-PMT-CODE"
+    ],
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Apvenloc": {
+    "table_name": "zen.Apvenloc",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "VENDOR-GROUP",
+      "VENDOR",
+      "LOCATION-CODE",
+      "VENDOR-VNAME",
+      "VENDOR-CONTCT",
+      "INVOICE-GROUP",
+      "TAX-CODE",
+      "TERM-CODE",
+      "CASH-CODE",
+      "BANK-CODE",
+      "REMIT-TO-CODE"
+    ],
+    "confirmed_via": "HITL_SSMS",
+    "delete_phase": "HITL_REQUIRED",
+    "notes": "Confirmed by user from duplicate-check query; retain row with highest AutoId within each duplicate group. Delete phase requires special human-in-the-loop oversight."
+  },
+  "zen.Apvenmast": {
+    "table_name": "zen.Apvenmast",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "VENDOR-GROUP",
+      "VENDOR",
+      "VEN-CLASS",
+      "PAY-VENDOR",
+      "VENDOR-STATUS",
+      "INVOICE-GROUP",
+      "REMIT-TO-CODE"
+    ],
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Cbcheck": {
+    "table_name": "zen.Cbcheck",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "CASH-CODE",
+      "BANK-INST-CODE",
+      "TRANS-NBR",
+      "COMPANY",
+      "PAID-VENDOR",
+      "PAY-GROUP",
+      "REMIT-TO-CODE",
+      "CHECK-DATE"
+    ],
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Cbtrans": {
+    "table_name": "zen.Cbtrans",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "CASH-CODE",
+      "BANK-INST-CODE",
+      "TRANS-NBR",
+      "SUFFIX",
+      "COMPANY",
+      "VENDOR",
+      "TRANS-IDENT",
+      "PAY-GROUP",
+      "ISSUE-DATE"
+    ],
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Itemloc": {
+    "table_name": "zen.Itemloc",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "COMPANY",
+      "LOCATION",
+      "ITEM",
+      "UOM",
+      "BUYER-CODE",
+      "MANUF-CODE",
+      "STORAGE-CODE"
+    ],
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Itemmast": {
+    "table_name": "zen.Itemmast",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "ITEM-GROUP",
+      "ITEM",
+      "MANUF-NBR"
+    ],
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Maaocdtl": {
+    "table_name": "zen.Maaocdtl",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "COMPANY",
+      "VENDOR",
+      "INVOICE",
+      "SUFFIX",
+      "SEQ-NBR",
+      "ITEM"
+    ],
+    "binary_collation_key_columns": {
+      "INVOICE": "Latin1_General_100_BIN2"
+    },
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; compare INVOICE with binary collation and retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Mainvdtl": {
+    "table_name": "zen.Mainvdtl",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "COMPANY",
+      "VENDOR",
+      "INVOICE",
+      "SUFFIX",
+      "PO-NUMBER",
+      "LINE-NBR",
+      "SEQ-NBR",
+      "ITEM"
+    ],
+    "binary_collation_key_columns": {
+      "INVOICE": "Latin1_General_100_BIN2"
+    },
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; compare INVOICE with binary collation and retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Poaocdtl": {
+    "table_name": "zen.Poaocdtl",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "COMPANY",
+      "PO-NUMBER",
+      "PO-RELEASE",
+      "LINE-NBR",
+      "VENDOR",
+      "MATCH-DTL-KEY"
+    ],
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Poitemven": {
+    "table_name": "zen.Poitemven",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "PROCURE-GROUP",
+      "ITEM",
+      "VENDOR",
+      "VEN-ITEM",
+      "VBUY-UOM",
+      "MANUF-CODE",
+      "MANUF-NBR",
+      "DEFAULT-FLG"
+    ],
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Pomessage": {
+    "table_name": "zen.Pomessage",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "COMPANY",
+      "MSG-SEQ",
+      "MSG-DATE",
+      "MSG-TIME",
+      "VENDOR",
+      "LOCATION",
+      "INVOICE",
+      "SUFFIX",
+      "REC-NUMBER",
+      "PO-NUMBER",
+      "LINE-NBR"
+    ],
+    "binary_collation_key_columns": {
+      "INVOICE": "Latin1_General_100_BIN2"
+    },
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; compare INVOICE with binary collation and retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Poreceive": {
+    "table_name": "zen.Poreceive",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "COMPANY",
+      "REC-NUMBER",
+      "PO-NUMBER",
+      "PO-RELEASE",
+      "LOCATION",
+      "VENDOR",
+      "INVOICE"
+    ],
+    "binary_collation_key_columns": {
+      "INVOICE": "Latin1_General_100_BIN2"
+    },
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; compare INVOICE with binary collation and retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Porecline": {
+    "table_name": "zen.Porecline",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "COMPANY",
+      "REC-NUMBER",
+      "LINE-NBR",
+      "PO-NUMBER",
+      "PO-RELEASE",
+      "PO-LINE-NBR",
+      "VENDOR",
+      "INVOICE",
+      "SUFFIX",
+      "ITEM"
+    ],
+    "binary_collation_key_columns": {
+      "INVOICE": "Latin1_General_100_BIN2"
+    },
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; compare INVOICE with binary collation and retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Poreturnhd": {
+    "table_name": "zen.Poreturnhd",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "COMPANY",
+      "RETURN-NUMBER",
+      "VENDOR",
+      "RMA-NUMBER",
+      "RET-PO-NUMBER",
+      "RET-PO-CODE"
+    ],
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Poreturnln": {
+    "table_name": "zen.Poreturnln",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "COMPANY",
+      "RETURN_NUMBER",
+      "RET_LINE_NBR",
+      "ORIG_PO_NBR",
+      "ORIG_PO_REL",
+      "ORIG_PO_LN_NBR",
+      "REC_NUMBER",
+      "ITEM",
+      "VENDOR",
+      "MATCH_DTL_KEY",
+      "RETURN_FRM_LOC",
+      "CREATION_DATE",
+      "AUTHORIZE_DATE"
+    ],
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Povagrmthd": {
+    "table_name": "zen.Povagrmthd",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "PROCURE-GROUP",
+      "VEN-AGRMT-REF",
+      "VENDOR",
+      "PO-NUMBER",
+      "PO-CODE",
+      "REQ-COMPANY",
+      "REQ-LOCATION"
+    ],
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Povagrmtln": {
+    "table_name": "zen.Povagrmtln",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "PROCURE-GROUP",
+      "VEN-AGRMT-REF",
+      "LINE-NBR",
+      "ITEM",
+      "VENDOR",
+      "VEN-ITEM",
+      "REQ-COMPANY",
+      "REQ-LOCATION"
+    ],
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Povendor": {
+    "table_name": "zen.Povendor",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "VENDOR-GROUP",
+      "VENDOR",
+      "BUYER-CODE",
+      "PO-CODE",
+      "EDI-NUMBER",
+      "REV-EDI-NUMBER",
+      "VENDOR-CONTCT"
+    ],
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; retain row with highest AutoId within each duplicate group."
+  },
+  "zen.Purchorder": {
+    "table_name": "zen.Purchorder",
+    "winner_rule": "MAX(AutoId)",
+    "confirmed_key_columns": [
+      "COMPANY",
+      "PO-NUMBER",
+      "PO-RELEASE",
+      "VENDOR",
+      "LOCATION",
+      "PO-CODE",
+      "PO-OBJ-ID"
+    ],
+    "confirmed_via": "HITL_SSMS",
+    "notes": "Confirmed by user from duplicate-check query; retain row with highest AutoId within each duplicate group."
+  }
+}
