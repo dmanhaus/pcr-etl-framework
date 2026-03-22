@@ -35,6 +35,9 @@ def repair_csv_row_with_next(
         return _repair_povagrmtln_quote_row(row, expected_column_count), False
     if repair_strategy == "mainvdtl_description_stitch":
         return _repair_mainvdtl_description_row(row, expected_column_count, next_row)
+    if repair_strategy == "distrib_line_description_stitch":
+        lookahead_rows = [next_row] if next_row is not None else []
+        return _repair_distrib_line_description_row(row, expected_column_count, lookahead_rows)
 
     return None, False
 
@@ -42,16 +45,16 @@ def repair_csv_row_with_next(
 def iter_repaired_csv_rows(
     reader, expected_column_count: int, repair_strategy: str | None = None
 ):
+    if repair_strategy == "distrib_line_description_stitch":
+        yield from _iter_distrib_line_rows(reader, expected_column_count)
+        return
+
     physical_row_number = 1
-    pending_row = None
-    pending_row_number = None
+    pending_rows: list[tuple[list[str], int]] = []
 
     while True:
-        if pending_row is not None:
-            row = pending_row
-            row_number = pending_row_number
-            pending_row = None
-            pending_row_number = None
+        if pending_rows:
+            row, row_number = pending_rows.pop(0)
         else:
             try:
                 row = next(reader)
@@ -72,6 +75,37 @@ def iter_repaired_csv_rows(
             physical_row_number += 1
             next_row_number = physical_row_number
 
+        next_next_row = None
+        next_next_row_number = None
+        if (
+            repair_strategy == "distrib_line_description_stitch"
+            and next_row is not None
+            and len(row) != expected_column_count
+        ):
+            lookahead_rows = [(next_row, next_row_number)]
+            while len(lookahead_rows) < 4:
+                if len(lookahead_rows[-1][0]) >= 200:
+                    break
+                try:
+                    additional_row = next(reader)
+                except StopIteration:
+                    break
+                physical_row_number += 1
+                lookahead_rows.append((additional_row, physical_row_number))
+
+            repaired_row, consumed_row_count = _repair_distrib_line_description_row(
+                row,
+                expected_column_count,
+                [candidate_row for candidate_row, _ in lookahead_rows],
+            )
+
+            if consumed_row_count < len(lookahead_rows):
+                pending_rows.extend(lookahead_rows[consumed_row_count:])
+
+            was_repaired = repaired_row is not None and len(row) != expected_column_count
+            yield row_number, repaired_row, was_repaired
+            continue
+
         repaired_row, consumed_next_row = repair_csv_row_with_next(
             row=row,
             expected_column_count=expected_column_count,
@@ -80,8 +114,7 @@ def iter_repaired_csv_rows(
         )
 
         if next_row is not None and not consumed_next_row:
-            pending_row = next_row
-            pending_row_number = next_row_number
+            pending_rows.append((next_row, next_row_number))
 
         was_repaired = repaired_row is not None and len(row) != expected_column_count
         yield row_number, repaired_row, was_repaired
@@ -397,3 +430,113 @@ def _repair_mainvdtl_description_row(
             return repaired_row, True
 
     return None, False
+
+
+def _repair_distrib_line_description_row(
+    row: list[str],
+    expected_column_count: int,
+    lookahead_rows: list[list[str]] | None = None,
+) -> tuple[list[str] | None, int]:
+    description_index = 28
+    if not row:
+        return None, 0
+
+    description_fragments = row[description_index:] if len(row) > description_index else [row[-1]]
+
+    if len(row) > expected_column_count:
+        surplus = len(row) - expected_column_count
+        repaired_row = (
+            row[:description_index]
+            + [",".join(row[description_index : description_index + surplus + 1])]
+            + row[description_index + surplus + 1 :]
+        )
+        if len(repaired_row) == expected_column_count:
+            return repaired_row, 0
+
+    if lookahead_rows and len(row) <= description_index + 5:
+        description_parts = list(description_fragments)
+        for index, candidate_row in enumerate(lookahead_rows, start=1):
+            if len(candidate_row) >= 200:
+                overflow = len(row[:description_index]) + 1 + len(candidate_row) - expected_column_count
+                if overflow > 0:
+                    repaired_row = (
+                        row[:description_index]
+                        + [",".join([*description_parts, *candidate_row[:overflow]])]
+                        + candidate_row[overflow:]
+                    )
+                    if len(repaired_row) == expected_column_count:
+                        return repaired_row, index
+            else:
+                description_parts.extend(candidate_row)
+
+    return None, 0
+
+
+def _iter_distrib_line_rows(reader, expected_column_count: int):
+    physical_row_number = 1
+    pending_rows: list[tuple[list[str], int]] = []
+
+    def _next_row():
+        nonlocal physical_row_number
+        if pending_rows:
+            return pending_rows.pop(0)
+        try:
+            row = next(reader)
+        except StopIteration:
+            return None, None
+        physical_row_number += 1
+        return row, physical_row_number
+
+    while True:
+        row, row_number = _next_row()
+        if row is None:
+            break
+
+        if not any((value or "").strip() for value in row):
+            continue
+
+        if len(row) == expected_column_count:
+            yield row_number, row, False
+            continue
+
+        repaired_row, _ = _repair_distrib_line_description_row(row, expected_column_count, [])
+        if repaired_row is not None:
+            was_repaired = len(row) != expected_column_count
+            yield row_number, repaired_row, was_repaired
+            continue
+
+        description_index = 28
+        description_parts = row[description_index:] if len(row) > description_index else [row[-1]]
+        lookahead_rows: list[tuple[list[str], int]] = []
+        repaired_row = None
+
+        while len(lookahead_rows) < 4:
+            next_row, next_row_number = _next_row()
+            if next_row is None:
+                break
+
+            if not any((value or "").strip() for value in next_row):
+                continue
+
+            lookahead_rows.append((next_row, next_row_number))
+
+            if len(next_row) >= 200:
+                overflow = 29 + len(next_row) - expected_column_count
+                if overflow > 0:
+                    candidate = (
+                        row[:description_index]
+                        + [",".join([*description_parts, *next_row[:overflow]])]
+                        + next_row[overflow:]
+                    )
+                    if len(candidate) == expected_column_count:
+                        repaired_row = candidate
+                        break
+            else:
+                description_parts.extend(next_row)
+
+        if repaired_row is not None:
+            yield row_number, repaired_row, True
+            continue
+
+        pending_rows = lookahead_rows + pending_rows
+        yield row_number, None, False

@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import json
 import os
 import re
@@ -32,6 +33,7 @@ BCP_EXE_CANDIDATES = [
 ]
 BCP_FILE_ENCODING = "utf-8"
 BCP_ROW_TERMINATOR = "\r\n"
+MAX_BCP_FIELD_LENGTH = 4000
 
 
 def _resolve_bcp_executable() -> str:
@@ -61,11 +63,35 @@ class BcpLoadError(RuntimeError):
         self.diagnostics = diagnostics
 
 
+def _resolve_source_files(profile_config: dict) -> list[Path]:
+    if "source_files" in profile_config:
+        source_files = [Path(path) for path in profile_config["source_files"]]
+    elif "source_file" in profile_config:
+        source_files = [Path(profile_config["source_file"])]
+    else:
+        raise ValueError("Raw load failed: source_file or source_files is required.")
+
+    return sorted(source_files)
+
+
+def _build_aggregate_source_file_label(source_files: list[Path]) -> str:
+    if len(source_files) == 1:
+        return str(source_files[0])
+    return f"MULTI_FILE::{len(source_files)} files::{_get_common_parent(source_files)}"
+
+
+def _get_common_parent(source_files: list[Path]) -> Path:
+    common_path = Path(source_files[0].parent)
+    for source_file in source_files[1:]:
+        common_path = Path(os.path.commonpath([str(common_path), str(source_file.parent)]))
+    return common_path
+
+
 def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None = None) -> dict[str, int | str]:
     global BCP_DISABLED_REASON
     BCP_DISABLED_REASON = None
 
-    source_file = Path(profile_config["source_file"])
+    source_files = _resolve_source_files(profile_config)
     column_mappings = profile_config["column_mappings"]
     source_columns = list(column_mappings.keys())
     target_columns = list(column_mappings.values())
@@ -75,31 +101,39 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
     row_repair_strategy = profile_config.get("row_repair_strategy")
     max_malformed_rows = profile_config.get("max_malformed_rows", 0)
 
-    if not source_file.exists():
-        raise FileNotFoundError(f"Raw load failed: source file not found: {source_file}")
+    for source_file in source_files:
+        if not source_file.exists():
+            raise FileNotFoundError(f"Raw load failed: source file not found: {source_file}")
 
-    source_file_string = str(source_file)
-    if len(source_file_string) > 255:
-        raise ValueError(
-            f"Raw load failed: source file path exceeds 255 characters for {source_file}"
-        )
+    for source_file in source_files:
+        source_file_string = str(source_file)
+        if len(source_file_string) > 255:
+            raise ValueError(
+                f"Raw load failed: source file path exceeds 255 characters for {source_file}"
+            )
 
+    aggregate_source_file = _build_aggregate_source_file_label(source_files)
+    aggregate_source_folder = str(_get_common_parent(source_files))
     prefix = f"[run_id={run_id}] " if run_id else ""
-    logger.info(f"{prefix}Preparing {table_name} for CSV load from {source_file}")
-    input_files, chunk_dir = _prepare_input_files(
-        source_file=source_file,
-        delimiter=delimiter,
-        has_header=has_header,
-        chunk_size_mb=chunk_size_mb,
-        row_repair_strategy=row_repair_strategy,
-        max_malformed_rows=max_malformed_rows,
-        prefix=prefix,
-    )
+    logger.info(f"{prefix}Preparing {table_name} for CSV load from {len(source_files)} source file(s)")
+    prepared_inputs: list[tuple[Path, Path]] = []
+    chunk_dirs: list[Path] = []
+    for source_file in source_files:
+        input_files, chunk_dir = _prepare_input_files(
+            source_file=source_file,
+            delimiter=delimiter,
+            has_header=has_header,
+            chunk_size_mb=chunk_size_mb,
+            row_repair_strategy=row_repair_strategy,
+            max_malformed_rows=max_malformed_rows,
+            prefix=prefix,
+        )
+        prepared_inputs.extend((input_file, source_file) for input_file in input_files)
+        if chunk_dir is not None:
+            chunk_dirs.append(chunk_dir)
 
     insert_columns = target_columns + ["LoadDate", "SFileName"]
-    quoted_columns = ", ".join(f"[{column}]" for column in insert_columns)
-    column_definitions = ", ".join(f"[{column}] NVARCHAR(4000) NULL" for column in target_columns)
-    placeholders = ", ".join("?" for _ in insert_columns)
+    column_definitions = ", ".join(f"[{column}] NVARCHAR(MAX) NULL" for column in target_columns)
     schema_name, object_name = table_name.split(".", maxsplit=1)
     conn = get_connection()
     try:
@@ -134,8 +168,10 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
         # bcp runs through a separate connection, so the truncate must be committed
         # before bulk load begins or the new session can block on our open transaction.
         conn.commit()
+        _ensure_raw_table_text_column_types(cursor, schema_name, object_name, target_columns)
+        conn.commit()
 
-        for input_file in input_files:
+        for input_file, source_file in prepared_inputs:
             load_timestamp = datetime.now()
             inserted_count, malformed_count, repaired_count = _load_chunk_with_bcp(
                 cursor=cursor,
@@ -148,7 +184,7 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
                 row_repair_strategy=row_repair_strategy,
                 max_malformed_rows=max_malformed_rows,
                 load_timestamp=load_timestamp,
-                source_file_string=source_file_string,
+                source_file_string=str(source_file),
                 run_id=run_id,
                 prefix=prefix,
             )
@@ -159,20 +195,24 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
         _normalize_loaded_raw_columns(cursor, schema_name, object_name, target_columns)
 
         if inserted_row_count == 0:
-            raise ValueError(f"Raw load failed: CSV file has no data rows to load: {source_file}")
+            raise ValueError(
+                f"Raw load failed: CSV files have no data rows to load: {aggregate_source_file}"
+            )
 
         conn.commit()
 
         if malformed_row_count:
             logger.warning(
-                f"{prefix}Raw load warning: skipped malformed rows in {source_file}: "
+                f"{prefix}Raw load warning: skipped malformed rows in configured source files: "
                 f"{malformed_row_count}"
             )
 
-        logger.info(f"{prefix}Loaded {inserted_row_count} rows from {source_file} into {table_name}")
+        logger.info(
+            f"{prefix}Loaded {inserted_row_count} rows from configured source files into {table_name}"
+        )
         return {
-            "source_file": source_file_string,
-            "source_folder_path": str(source_file.parent),
+            "source_file": aggregate_source_file,
+            "source_folder_path": aggregate_source_folder,
             "inserted_row_count": inserted_row_count,
             "malformed_row_count": malformed_row_count,
             "repaired_row_count": repaired_row_count,
@@ -182,12 +222,13 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
         conn.rollback()
         logger.exception(f"{prefix}Failed loading CSV into {table_name}")
         raise RuntimeError(
-            f"Raw load failed for {table_name} from {source_file}: {e}"
+            f"Raw load failed for {table_name} from configured source files: {e}"
         ) from e
 
     finally:
         conn.close()
-        _cleanup_chunk_dir(chunk_dir)
+        for chunk_dir in chunk_dirs:
+            _cleanup_chunk_dir(chunk_dir)
 
 
 def _normalize_csv_value(value: str | None) -> str | None:
@@ -234,6 +275,7 @@ def _load_chunk_with_bcp(
         malformed_row_count = 0
         repaired_row_count = 0
         expected_column_count = len(header)
+        max_field_length = 0
 
         with NamedTemporaryFile(
             mode="w",
@@ -266,6 +308,7 @@ def _load_chunk_with_bcp(
                         for column in source_columns
                     ]
                     values.extend([load_timestamp_text, source_file_string])
+                    max_field_length = max(max_field_length, *(len(value) for value in values))
                     bulk_file.write(BCP_FIELD_TERMINATOR.join(values) + BCP_ROW_TERMINATOR)
                     row_count += 1
             finally:
@@ -275,7 +318,11 @@ def _load_chunk_with_bcp(
         os.remove(bulk_file_path)
         return 0, malformed_row_count, repaired_row_count
 
-    use_bcp = row_count >= BCP_MIN_ROW_COUNT and BCP_DISABLED_REASON is None
+    use_bcp = (
+        row_count >= BCP_MIN_ROW_COUNT
+        and BCP_DISABLED_REASON is None
+        and max_field_length <= MAX_BCP_FIELD_LENGTH
+    )
 
     if use_bcp:
         logger.info(
@@ -360,11 +407,17 @@ def _load_chunk_with_bcp(
                 source_file_string=source_file_string,
                 run_id=run_id,
                 detail_message="BCP failed for this chunk; pyodbc fallback succeeded.",
+                contains_large_fields=max_field_length > MAX_BCP_FIELD_LENGTH,
             )
     else:
         if BCP_DISABLED_REASON:
             logger.info(
                 f"{prefix}Using direct insert for {table_name} chunk with {row_count} rows because BCP is disabled"
+            )
+        elif max_field_length > MAX_BCP_FIELD_LENGTH:
+            logger.info(
+                f"{prefix}Using direct insert for {table_name} chunk with {row_count} rows "
+                f"because a field exceeds {MAX_BCP_FIELD_LENGTH} characters"
             )
         else:
             logger.info(
@@ -381,8 +434,14 @@ def _load_chunk_with_bcp(
             detail_message=(
                 "BCP disabled earlier in this load session; pyodbc direct insert used."
                 if BCP_DISABLED_REASON
+                else (
+                    f"Chunk contains field values longer than {MAX_BCP_FIELD_LENGTH}; "
+                    "pyodbc direct insert used."
+                )
+                if max_field_length > MAX_BCP_FIELD_LENGTH
                 else "Chunk below BCP threshold; pyodbc direct insert used."
             ),
+            contains_large_fields=max_field_length > MAX_BCP_FIELD_LENGTH,
         )
 
     os.remove(bulk_file_path)
@@ -661,6 +720,7 @@ def _load_chunk_with_pyodbc(
     source_file_string: str,
     run_id: str | None,
     detail_message: str,
+    contains_large_fields: bool = False,
     ) -> None:
     insert_columns = target_columns + ["LoadDate", "SFileName"]
     quoted_columns = ", ".join(f"[{column}]" for column in insert_columns)
@@ -670,19 +730,27 @@ def _load_chunk_with_pyodbc(
     has_rows = False
 
     started_at = datetime.now()
-    cursor.fast_executemany = True
+    cursor.fast_executemany = not contains_large_fields
 
     with open(bulk_file_path, encoding=BCP_FILE_ENCODING, newline="") as bulk_file:
         for line in bulk_file:
             line = line.rstrip("\r\n")
             batch_rows.append(tuple(line.split(BCP_FIELD_TERMINATOR)))
             if len(batch_rows) >= PYODBC_FALLBACK_BATCH_SIZE:
-                cursor.executemany(insert_sql, batch_rows)
+                if contains_large_fields:
+                    for batch_row in batch_rows:
+                        cursor.execute(insert_sql, batch_row)
+                else:
+                    cursor.executemany(insert_sql, batch_rows)
                 batch_rows.clear()
                 has_rows = True
 
     if batch_rows:
-        cursor.executemany(insert_sql, batch_rows)
+        if contains_large_fields:
+            for batch_row in batch_rows:
+                cursor.execute(insert_sql, batch_row)
+        else:
+            cursor.executemany(insert_sql, batch_rows)
         has_rows = True
 
     if not has_rows:
@@ -776,7 +844,7 @@ def _prepare_input_files(
     if not chunk_size_mb or source_file.stat().st_size <= chunk_size_mb * 1024 * 1024:
         return [source_file], None
 
-    chunk_dir = PROJECT_ROOT / "tmp" / "csv_chunks" / source_file.stem
+    chunk_dir = PROJECT_ROOT / "tmp" / "csv_chunks" / _build_chunk_dir_name(source_file)
     if chunk_dir.exists():
         shutil.rmtree(chunk_dir)
     chunk_dir.mkdir(parents=True, exist_ok=True)
@@ -853,6 +921,12 @@ def _open_chunk_file(
 def _cleanup_chunk_dir(chunk_dir: Path | None) -> None:
     if chunk_dir is not None and chunk_dir.exists():
         shutil.rmtree(chunk_dir)
+
+
+def _build_chunk_dir_name(source_file: Path) -> str:
+    source_key = str(source_file).encode("utf-8")
+    source_hash = hashlib.sha1(source_key).hexdigest()[:10]
+    return f"{source_file.stem}_{source_hash}"
 
 
 def _table_exists(cursor, schema_name: str, object_name: str) -> bool:
@@ -932,6 +1006,48 @@ def _ensure_raw_table_metadata_columns(cursor, schema_name: str, object_name: st
             f"""
             ALTER TABLE {qualified_table}
             ADD [AutoId] INT IDENTITY(1,1) NOT NULL;
+            """
+        )
+
+
+def _ensure_raw_table_text_column_types(
+    cursor,
+    schema_name: str,
+    object_name: str,
+    target_columns: list[str],
+) -> None:
+    if not target_columns:
+        return
+
+    cursor.execute(
+        """
+        SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH
+        FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+        """,
+        schema_name,
+        object_name,
+    )
+    column_details = {
+        row[0]: {
+            "data_type": str(row[1]).lower(),
+            "max_length": row[2],
+        }
+        for row in cursor.fetchall()
+    }
+
+    for column_name in target_columns:
+        details = column_details.get(column_name)
+        if details is None:
+            continue
+
+        if details["data_type"] == "nvarchar" and details["max_length"] == -1:
+            continue
+
+        cursor.execute(
+            f"""
+            ALTER TABLE {schema_name}.{object_name}
+            ALTER COLUMN [{column_name}] NVARCHAR(MAX) NULL;
             """
         )
 

@@ -1,10 +1,12 @@
 import csv
+import os
 from pathlib import Path
 
 from src.csv_row_repair import iter_repaired_csv_rows
 from src.logger import get_logger
 
 logger = get_logger()
+ENCODING_CANDIDATES = ["utf-8-sig", "utf-8", "cp1252", "latin-1"]
 
 
 def profile_csv_file(
@@ -12,111 +14,245 @@ def profile_csv_file(
     run_id: str | None = None,
     enforce_malformed_threshold: bool = True,
 ) -> dict:
-    source_file = Path(profile_config["source_file"])
+    source_files = _resolve_source_files(profile_config)
     delimiter = profile_config["delimiter"]
     has_header = profile_config["has_header"]
     max_malformed_rows = profile_config.get("max_malformed_rows", 0)
     row_repair_strategy = profile_config.get("row_repair_strategy")
     prefix = f"[run_id={run_id}] " if run_id else ""
 
+    aggregate_source_file = _build_aggregate_source_file_label(source_files)
+    aggregate_source_folder = str(_get_common_parent(source_files))
+    aggregate_profile: dict[str, object] | None = None
+    malformed_threshold_exceeded = False
+    duplicate_headers: set[str] = set()
+    total_row_count = 0
+    total_malformed_row_count = 0
+    total_repaired_row_count = 0
+
+    for source_file in source_files:
+        single_profile = _profile_single_csv_file(
+            source_file=source_file,
+            delimiter=delimiter,
+            has_header=has_header,
+            max_malformed_rows=max_malformed_rows,
+            row_repair_strategy=row_repair_strategy,
+        )
+        if aggregate_profile is None:
+            aggregate_profile = single_profile
+        else:
+            _merge_column_profiles(
+                aggregate_profile["column_length_profile"],
+                single_profile["column_length_profile"],
+                source_file,
+            )
+
+        total_row_count += int(single_profile["row_count"])
+        total_malformed_row_count += int(single_profile["malformed_row_count"])
+        total_repaired_row_count += int(single_profile["repaired_row_count"])
+        duplicate_headers.update(single_profile["duplicate_headers"])
+        malformed_threshold_exceeded = (
+            malformed_threshold_exceeded
+            or bool(single_profile["malformed_threshold_exceeded"])
+        )
+
+    if aggregate_profile is None or total_row_count == 0:
+        raise ValueError(
+            f"Pre-load profile failed: CSV files have no data rows: {aggregate_source_file}"
+        )
+
+    if malformed_threshold_exceeded and enforce_malformed_threshold:
+        raise ValueError(
+            f"Pre-load profile failed: malformed row count {total_malformed_row_count} exceeds "
+            f"allowed threshold {max_malformed_rows} across configured source files."
+        )
+
+    if duplicate_headers:
+        logger.warning(
+            f"{prefix}Pre-load profile warning: duplicate headers found across configured "
+            f"source files: {sorted(duplicate_headers)}"
+        )
+
+    if total_malformed_row_count:
+        logger.warning(
+            f"{prefix}Pre-load profile warning: malformed rows found across configured "
+            f"source files: {total_malformed_row_count}"
+        )
+
+    return {
+        "source_file": aggregate_source_file,
+        "source_folder_path": aggregate_source_folder,
+        "row_count": total_row_count,
+        "malformed_row_count": total_malformed_row_count,
+        "repaired_row_count": total_repaired_row_count,
+        "max_malformed_rows": max_malformed_rows,
+        "malformed_threshold_exceeded": malformed_threshold_exceeded,
+        "duplicate_headers": sorted(duplicate_headers),
+        "column_length_profile": aggregate_profile["column_length_profile"],
+    }
+
+
+def _profile_single_csv_file(
+    source_file: Path,
+    delimiter: str,
+    has_header: bool,
+    max_malformed_rows: int,
+    row_repair_strategy: str | None,
+) -> dict[str, object]:
     if not source_file.exists():
         raise FileNotFoundError(f"Pre-load profile failed: source file not found: {source_file}")
 
-    with open(source_file, newline="", encoding="utf-8-sig") as f:
-        reader = csv.reader(f, delimiter=delimiter)
+    candidate_encodings = _build_candidate_encodings(_detect_encoding(source_file))
 
+    last_error: UnicodeDecodeError | None = None
+    for encoding in candidate_encodings:
         try:
-            first_row = next(reader)
-        except StopIteration as e:
-            raise ValueError(f"Pre-load profile failed: CSV file is empty: {source_file}") from e
+            with open(source_file, newline="", encoding=encoding) as f:
+                return _profile_open_csv_reader(
+                    source_file=source_file,
+                    reader=csv.reader(f, delimiter=delimiter),
+                    has_header=has_header,
+                    max_malformed_rows=max_malformed_rows,
+                    row_repair_strategy=row_repair_strategy,
+                )
+        except UnicodeDecodeError as exc:
+            last_error = exc
+            continue
 
-        if not has_header:
-            raise ValueError("Pre-load profile failed: CSV profiling requires has_header=True.")
+    if last_error is not None:
+        raise ValueError(
+            f"Pre-load profile failed: unable to decode {source_file} with supported encodings."
+        ) from last_error
 
-        actual_columns = [column.strip() for column in first_row]
-        duplicate_headers = sorted(
-            {
-                column
-                for column in actual_columns
-                if column and actual_columns.count(column) > 1
-            }
-        )
-        column_length_profile = {
-            column: _build_initial_column_profile(index + 1)
-            for index, column in enumerate(actual_columns)
+    raise ValueError(f"Pre-load profile failed: unable to profile {source_file}.")
+
+
+def _profile_open_csv_reader(
+    source_file: Path,
+    reader,
+    has_header: bool,
+    max_malformed_rows: int,
+    row_repair_strategy: str | None,
+) -> dict[str, object]:
+    try:
+        first_row = next(reader)
+    except StopIteration as e:
+        raise ValueError(f"Pre-load profile failed: CSV file is empty: {source_file}") from e
+
+    if not has_header:
+        raise ValueError("Pre-load profile failed: CSV profiling requires has_header=True.")
+
+    actual_columns = [column.strip() for column in first_row]
+    duplicate_headers = sorted(
+        {
+            column
+            for column in actual_columns
+            if column and actual_columns.count(column) > 1
         }
-        expected_column_count = len(actual_columns)
-        data_row_count = 0
-        malformed_row_count = 0
-        repaired_row_count = 0
+    )
+    column_length_profile = {
+        column: _build_initial_column_profile(index + 1)
+        for index, column in enumerate(actual_columns)
+    }
+    expected_column_count = len(actual_columns)
+    data_row_count = 0
+    malformed_row_count = 0
+    repaired_row_count = 0
 
-        for _, repaired_row, was_repaired in iter_repaired_csv_rows(
-            reader, expected_column_count, row_repair_strategy
-        ):
-            if repaired_row is None:
-                malformed_row_count += 1
+    for _, repaired_row, was_repaired in iter_repaired_csv_rows(
+        reader, expected_column_count, row_repair_strategy
+    ):
+        if repaired_row is None:
+            malformed_row_count += 1
+            continue
+
+        data_row_count += 1
+        if was_repaired:
+            repaired_row_count += 1
+
+        for column_index, column_name in enumerate(actual_columns):
+            value = (repaired_row[column_index] or "").strip()
+            profile = column_length_profile[column_name]
+
+            if value == "":
+                profile["blank_row_count"] += 1
                 continue
 
-            data_row_count += 1
-            if was_repaired:
-                repaired_row_count += 1
+            profile["non_null_row_count"] += 1
+            value_length = len(value)
+            current_max = profile["max_string_length"]
 
-            for column_index, column_name in enumerate(actual_columns):
-                value = (repaired_row[column_index] or "").strip()
-                profile = column_length_profile[column_name]
+            if current_max is None or value_length > current_max:
+                profile["max_string_length"] = value_length
 
-                if value == "":
-                    profile["blank_row_count"] += 1
-                    continue
-
-                profile["non_null_row_count"] += 1
-                value_length = len(value)
-                current_max = profile["max_string_length"]
-
-                if current_max is None or value_length > current_max:
-                    profile["max_string_length"] = value_length
-
-                _update_profile_values(profile, value)
+            _update_profile_values(profile, value)
 
     if data_row_count == 0:
         raise ValueError(f"Pre-load profile failed: CSV file has no data rows: {source_file}")
 
     malformed_threshold_exceeded = malformed_row_count > max_malformed_rows
 
-    if malformed_threshold_exceeded and enforce_malformed_threshold:
-        raise ValueError(
-            f"Pre-load profile failed: malformed row count {malformed_row_count} exceeds "
-            f"allowed threshold {max_malformed_rows} in {source_file}"
-        )
-
-    if duplicate_headers:
-        logger.warning(
-            f"{prefix}Pre-load profile warning: duplicate headers found in {source_file}: "
-            f"{duplicate_headers}"
-        )
-
-    if malformed_row_count:
-        logger.warning(
-            f"{prefix}Pre-load profile warning: malformed rows found in {source_file}: "
-            f"{malformed_row_count}"
-        )
-
-    finalized_column_profile = {
-        column_name: _finalize_column_profile(profile)
-        for column_name, profile in column_length_profile.items()
-    }
-
     return {
-        "source_file": str(source_file),
-        "source_folder_path": str(source_file.parent),
         "row_count": data_row_count,
         "malformed_row_count": malformed_row_count,
         "repaired_row_count": repaired_row_count,
-        "max_malformed_rows": max_malformed_rows,
         "malformed_threshold_exceeded": malformed_threshold_exceeded,
         "duplicate_headers": duplicate_headers,
-        "column_length_profile": finalized_column_profile,
+        "column_length_profile": {
+            column_name: _finalize_column_profile(profile)
+            for column_name, profile in column_length_profile.items()
+        },
     }
+
+
+def _merge_column_profiles(
+    aggregate_profile: dict[str, dict[str, int | str | None]],
+    next_profile: dict[str, dict[str, int | str | None]],
+    source_file: Path,
+) -> None:
+    if list(aggregate_profile.keys()) != list(next_profile.keys()):
+        raise ValueError(
+            f"Pre-load profile failed: column drift detected in {source_file}. "
+            "All files for a pipeline must share the same header order."
+        )
+
+    for column_name, next_column_profile in next_profile.items():
+        aggregate_column_profile = aggregate_profile[column_name]
+        aggregate_column_profile["blank_row_count"] = int(
+            aggregate_column_profile["blank_row_count"] or 0
+        ) + int(next_column_profile["blank_row_count"] or 0)
+        aggregate_column_profile["non_null_row_count"] = int(
+            aggregate_column_profile["non_null_row_count"] or 0
+        ) + int(next_column_profile["non_null_row_count"] or 0)
+
+        next_max_length = next_column_profile["max_string_length"]
+        aggregate_max_length = aggregate_column_profile["max_string_length"]
+        if next_max_length is not None and (
+            aggregate_max_length is None or int(next_max_length) > int(aggregate_max_length)
+        ):
+            aggregate_column_profile["max_string_length"] = next_max_length
+
+        next_minimum = next_column_profile["minimum_non_null_value"]
+        aggregate_minimum = aggregate_column_profile["minimum_non_null_value"]
+        if next_minimum is not None and (
+            aggregate_minimum is None or str(next_minimum) < str(aggregate_minimum)
+        ):
+            aggregate_column_profile["minimum_non_null_value"] = next_minimum
+
+        next_maximum = next_column_profile["maximum_non_null_value"]
+        aggregate_maximum = aggregate_column_profile["maximum_non_null_value"]
+        if next_maximum is not None and (
+            aggregate_maximum is None or str(next_maximum) > str(aggregate_maximum)
+        ):
+            aggregate_column_profile["maximum_non_null_value"] = next_maximum
+
+        nullable = bool(aggregate_column_profile["blank_row_count"])
+        aggregate_column_profile["nullable_flag"] = 1 if nullable else 0
+        aggregate_column_profile["nullability"] = "NULL" if nullable else "NOT NULL"
+        max_string_length = aggregate_column_profile["max_string_length"] or 0
+        aggregate_column_profile["defined_sql_type"] = (
+            "VARCHAR(4000)" if int(max_string_length) > 100 else "VARCHAR(100)"
+        )
 
 
 def _build_initial_column_profile(ordinal_position: int) -> dict[str, int | bool | str | None]:
@@ -151,7 +287,6 @@ def _finalize_column_profile(
 
     nullable = blank_row_count > 0
     nullability = "NULL" if nullable else "NOT NULL"
-
     defined_sql_type = "VARCHAR(4000)" if (max_string_length or 0) > 100 else "VARCHAR(100)"
 
     return {
@@ -165,3 +300,51 @@ def _finalize_column_profile(
         "nullability": nullability,
         "defined_sql_type": defined_sql_type,
     }
+
+
+def _resolve_source_files(profile_config: dict) -> list[Path]:
+    if "source_files" in profile_config:
+        source_files = [Path(path) for path in profile_config["source_files"]]
+    elif "source_file" in profile_config:
+        source_files = [Path(profile_config["source_file"])]
+    else:
+        raise ValueError("Pre-load profile failed: source_file or source_files is required.")
+
+    return sorted(source_files)
+
+
+def _build_aggregate_source_file_label(source_files: list[Path]) -> str:
+    if len(source_files) == 1:
+        return str(source_files[0])
+    return f"MULTI_FILE::{len(source_files)} files::{_get_common_parent(source_files)}"
+
+
+def _get_common_parent(source_files: list[Path]) -> Path:
+    common_path = Path(source_files[0].parent)
+    for source_file in source_files[1:]:
+        common_path = Path(os.path.commonpath([str(common_path), str(source_file.parent)]))
+    return common_path
+
+
+def _build_candidate_encodings(preferred_encoding: str) -> list[str]:
+    candidates = [preferred_encoding, "cp1252", "latin-1", "utf-8-sig", "utf-8"]
+    unique_candidates: list[str] = []
+    for candidate in candidates:
+        if candidate not in unique_candidates:
+            unique_candidates.append(candidate)
+    return unique_candidates
+
+
+def _detect_encoding(source_file: Path, sample_bytes: int = 16384) -> str:
+    raw_sample = source_file.read_bytes()[:sample_bytes]
+    if raw_sample.startswith(b"\xef\xbb\xbf"):
+        return "utf-8-sig"
+
+    for encoding in ENCODING_CANDIDATES:
+        try:
+            raw_sample.decode(encoding)
+            return encoding
+        except UnicodeDecodeError:
+            continue
+
+    return "latin-1"

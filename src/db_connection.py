@@ -8,7 +8,7 @@ logger = get_logger()
 
 
 def get_connection_settings() -> dict[str, str | None]:
-    load_dotenv(dotenv_path=".env", override=True)
+    load_dotenv(dotenv_path=".env", override=False)
     return {
         "server": os.getenv("SQL_SERVER"),
         "database": os.getenv("SQL_DATABASE"),

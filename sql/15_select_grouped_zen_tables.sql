@@ -1,3 +1,9 @@
+/*
+  Convenience query set for the current Lawson/INFOR model loaded in the
+  UofM_Sparrow database. This is an ERP-model inspection script, not a
+  cross-ERP universal query surface.
+*/
+
 USE UofM_Sparrow;
 GO
 
