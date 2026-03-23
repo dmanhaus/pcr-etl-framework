@@ -35,16 +35,28 @@ def get_connection(autocommit: bool = False):
     retry_delay_seconds = float(os.getenv("SQL_CONNECT_RETRY_DELAY_SECONDS", "3"))
     retry_started = None
 
-    conn_str = (
-        "DRIVER={ODBC Driver 17 for SQL Server};"
-        f"SERVER={server};"
-        f"DATABASE={database};"
-        f"UID={username};"
-        f"PWD={password};"
-        "Encrypt=no;"
-        "TrustServerCertificate=yes;"
-        "Connection Timeout=5;"
-    )
+    # ✅ Use SQL auth if username/password provided, else Windows auth
+    if username and password:
+        conn_str = (
+            "DRIVER={ODBC Driver 17 for SQL Server};"
+            f"SERVER={server};"
+            f"DATABASE={database};"
+            f"UID={username};"
+            f"PWD={password};"
+            "Encrypt=no;"
+            "TrustServerCertificate=yes;"
+            "Connection Timeout=5;"
+        )
+    else:
+        conn_str = (
+            "DRIVER={ODBC Driver 17 for SQL Server};"
+            f"SERVER={server};"
+            f"DATABASE={database};"
+            "Trusted_Connection=yes;"
+            "Encrypt=no;"
+            "TrustServerCertificate=yes;"
+            "Connection Timeout=5;"
+        )
 
     for attempt in range(1, retry_attempts + 1):
         try:

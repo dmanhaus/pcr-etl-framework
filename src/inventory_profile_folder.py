@@ -5,11 +5,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from src.schema_inference import (
-    compare_review_artifacts,
-    infer_column_schema,
-    initialize_review_artifact,
-)
+from src.schema_inference import compare_review_artifacts, initialize_review_artifact
 
 SNIFFER_SAMPLE_BYTES = 16384
 ENCODING_CANDIDATES = ["utf-8-sig", "utf-8", "cp1252", "latin-1"]
@@ -190,7 +186,6 @@ def profile_csv_file(
         column_profiles = {
             _profile_column_name(column_name, index): {
                 "column_name": column_name,
-                "values": [],
                 "max_string_length": None,
                 "blank_row_count": 0,
                 "non_null_row_count": 0,
@@ -228,9 +223,6 @@ def profile_csv_file(
                     continue
 
                 profile["non_null_row_count"] += 1
-                if infer_types:
-                    profile["values"].append(value)
-
                 current_max = profile["max_string_length"]
                 value_length = len(value)
                 if current_max is None or value_length > current_max:
@@ -268,11 +260,11 @@ def profile_csv_file(
     if infer_types:
         summary["schema_review"] = {
             "columns": [
-                infer_column_schema(
+                _build_fixed_schema_review_column(
                     column_name=column_name,
-                    values=column_profiles[_profile_column_name(column_name, index)]["values"],
                     max_string_length=column_profiles[_profile_column_name(column_name, index)]["max_string_length"],
                     blank_row_count=column_profiles[_profile_column_name(column_name, index)]["blank_row_count"],
+                    non_null_row_count=column_profiles[_profile_column_name(column_name, index)]["non_null_row_count"],
                 )
                 for index, column_name in enumerate(columns)
             ]
@@ -510,6 +502,29 @@ def _profile_column_name(column_name: str, index: int) -> str:
 
 def _contains_control_characters(value: str) -> bool:
     return bool(re.search(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]", value))
+
+
+def _build_fixed_schema_review_column(
+    column_name: str,
+    max_string_length: int | None,
+    blank_row_count: int,
+    non_null_row_count: int,
+) -> dict[str, int | float | str | None]:
+    nullable_flag = 1 if blank_row_count > 0 else 0
+    nullability = "NULL" if nullable_flag else "NOT NULL"
+    return {
+        "column_name": column_name,
+        "defined_sql_type": "VARCHAR(4000)",
+        "inferred_sql_type": "VARCHAR(4000)",
+        "confidence_pct": 100.0,
+        "matched_value_count": non_null_row_count,
+        "non_null_row_count": non_null_row_count,
+        "blank_row_count": blank_row_count,
+        "max_string_length": max_string_length,
+        "nullable_flag": nullable_flag,
+        "nullability": nullability,
+        "inference_reason": "fixed_varchar_4000_policy",
+    }
 
 
 if __name__ == "__main__":

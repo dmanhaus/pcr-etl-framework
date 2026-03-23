@@ -86,6 +86,7 @@ def _write_batch_summary_csv(
     run_ids: list[str],
     batch_start_time: datetime,
     profile_only: bool,
+    raw_only: bool,
 ) -> None:
     try:
         summary_path = write_pipeline_runs_summary_csv(
@@ -93,6 +94,8 @@ def _write_batch_summary_csv(
             base_name=(
                 f"pipeline_runs_{batch_start_time.date().isoformat()}_profile_summary"
                 if profile_only
+                else f"pipeline_runs_{batch_start_time.date().isoformat()}_raw_summary"
+                if raw_only
                 else f"pipeline_runs_{batch_start_time.date().isoformat()}_summary"
             ),
         )
@@ -149,6 +152,7 @@ def _run_sql_step_with_audit(
 def run_pipeline(
     pipeline_name: str,
     profile_only: bool = False,
+    raw_only: bool = False,
     write_individual_summary: bool = True,
 ) -> str:
     run_id = str(uuid.uuid4())[:8]
@@ -170,13 +174,14 @@ def run_pipeline(
         staging_sql_file = pipeline.get("staging_sql_file")
         target_sql_name = pipeline.get("target_sql_file")
 
-        insert_pipeline_run_start(
-            run_id=run_id,
-            pipeline_name=pipeline_name,
-            start_time=start_time,
-            source_table=source_table,
-            target_table=target_table,
-        )
+        if not raw_only:
+            insert_pipeline_run_start(
+                run_id=run_id,
+                pipeline_name=pipeline_name,
+                start_time=start_time,
+                source_table=source_table,
+                target_table=target_table,
+            )
 
         logger.info(f"[run_id={run_id}] Starting pipeline: {pipeline_name}")
 
@@ -277,6 +282,8 @@ def run_pipeline(
                 table_name=source_table,
                 profile_config=pipeline["preload_profile"],
                 run_id=run_id,
+                normalize_loaded_columns=not raw_only,
+                allow_metadata_backfill=not raw_only,
             )
             insert_table_row_count(
                 run_id=run_id,
@@ -290,6 +297,12 @@ def run_pipeline(
                 repaired_row_count=raw_load_result["repaired_row_count"],
                 captured_at=datetime.now(),
             )
+
+            if raw_only:
+                logger.info(
+                    f"[run_id={run_id}] Raw-only mode complete for pipeline: {pipeline_name}"
+                )
+                return run_id
 
         if staging_table and not staging_sql_file:
             logger.info(f"[run_id={run_id}] Loading staging table for {pipeline_name}")
@@ -454,22 +467,24 @@ def run_pipeline(
         return run_id
 
     except Exception as e:
-        update_pipeline_run_end(
-            run_id=run_id,
-            end_time=datetime.now(),
-            status="FAILED",
-            source_row_count=source_count,
-            target_row_count=target_count,
-            error_message=str(e),
-        )
+        if not raw_only:
+            update_pipeline_run_end(
+                run_id=run_id,
+                end_time=datetime.now(),
+                status="FAILED",
+                source_row_count=source_count,
+                target_row_count=target_count,
+                error_message=str(e),
+            )
         logger.exception(f"[run_id={run_id}] Pipeline failed: {pipeline_name}")
-        if write_individual_summary:
+        if write_individual_summary and not raw_only:
             _write_summary_csv(run_id)
         raise
 
 
 def run_all_pipelines(
     profile_only: bool = False,
+    raw_only: bool = False,
     max_parallel_pipelines: int = 1,
 ) -> None:
     config = load_pipeline_config()
@@ -477,6 +492,7 @@ def run_all_pipelines(
     _run_pipeline_batch(
         pipeline_names=pipeline_names,
         profile_only=profile_only,
+        raw_only=raw_only,
         max_parallel_pipelines=max_parallel_pipelines,
     )
 
@@ -484,12 +500,13 @@ def run_all_pipelines(
 def _run_pipeline_batch(
     pipeline_names: list[str],
     profile_only: bool,
+    raw_only: bool,
     max_parallel_pipelines: int,
 ) -> None:
     total_pipelines = len(pipeline_names)
     failed_pipelines: list[str] = []
     completed_run_ids: list[str] = []
-    mode_label = "profile-only" if profile_only else "full-load"
+    mode_label = "profile-only" if profile_only else "raw-only" if raw_only else "full-load"
     batch_start_time = datetime.now()
     parallelism = _normalize_parallelism(max_parallel_pipelines, total_pipelines)
 
@@ -512,6 +529,7 @@ def _run_pipeline_batch(
                 run_id = run_pipeline(
                     pipeline_name,
                     profile_only=profile_only,
+                    raw_only=raw_only,
                     write_individual_summary=False,
                 )
                 completed_run_ids.append(run_id)
@@ -551,6 +569,7 @@ def _run_pipeline_batch(
                     executor=executor,
                     pipeline_names=pipeline_names,
                     profile_only=profile_only,
+                    raw_only=raw_only,
                     batch_start_time=batch_start_time,
                     mode_label=mode_label,
                     total_pipelines=total_pipelines,
@@ -599,6 +618,7 @@ def _run_pipeline_batch(
                             executor=executor,
                             pipeline_names=pipeline_names,
                             profile_only=profile_only,
+                            raw_only=raw_only,
                             batch_start_time=batch_start_time,
                             mode_label=mode_label,
                             total_pipelines=total_pipelines,
@@ -607,11 +627,12 @@ def _run_pipeline_batch(
                             active_futures=active_futures,
                         )
 
-    if completed_run_ids:
+    if completed_run_ids and not raw_only:
         _write_batch_summary_csv(
             run_ids=completed_run_ids,
             batch_start_time=batch_start_time,
             profile_only=profile_only,
+            raw_only=raw_only,
         )
 
     if failed_pipelines:
@@ -625,6 +646,7 @@ def _submit_next_pipeline(
     executor: ThreadPoolExecutor,
     pipeline_names: list[str],
     profile_only: bool,
+    raw_only: bool,
     batch_start_time: datetime,
     mode_label: str,
     total_pipelines: int,
@@ -647,7 +669,7 @@ def _submit_next_pipeline(
         f"Batch progress: {pipeline_order} of {total_pipelines} pipelines "
         f"({mode_label}) - {pipeline_name}"
     )
-    future = executor.submit(run_pipeline, pipeline_name, profile_only, False)
+    future = executor.submit(run_pipeline, pipeline_name, profile_only, raw_only, False)
     active_futures[future] = (pipeline_name, pipeline_start_time, pipeline_order)
     return next_index + 1
 
@@ -674,6 +696,11 @@ def _parse_args() -> argparse.Namespace:
         help="Run preload profiling and auditing without loading raw/staging/target tables.",
     )
     parser.add_argument(
+        "--raw-only",
+        action="store_true",
+        help="Run preload profiling, load raw tables, and stop before staging/target tables.",
+    )
+    parser.add_argument(
         "--max-parallel-pipelines",
         type=int,
         default=1,
@@ -688,9 +715,12 @@ def _parse_args() -> argparse.Namespace:
 if __name__ == "__main__":
     args = _parse_args()
     try:
+        if args.profile_only and args.raw_only:
+            raise ValueError("--profile-only and --raw-only cannot be used together.")
         if args.pipeline_name == "--all":
             run_all_pipelines(
                 profile_only=args.profile_only,
+                raw_only=args.raw_only,
                 max_parallel_pipelines=args.max_parallel_pipelines,
             )
         else:
@@ -698,6 +728,10 @@ if __name__ == "__main__":
                 raise ValueError(
                     "--max-parallel-pipelines is only supported when pipeline_name is --all."
                 )
-            run_pipeline(args.pipeline_name, profile_only=args.profile_only)
+            run_pipeline(
+                args.pipeline_name,
+                profile_only=args.profile_only,
+                raw_only=args.raw_only,
+            )
     except Exception as e:
         raise SystemExit(str(e))

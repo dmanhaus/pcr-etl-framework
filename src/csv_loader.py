@@ -87,7 +87,13 @@ def _get_common_parent(source_files: list[Path]) -> Path:
     return common_path
 
 
-def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None = None) -> dict[str, int | str]:
+def load_csv_to_table(
+    table_name: str,
+    profile_config: dict,
+    run_id: str | None = None,
+    normalize_loaded_columns: bool = True,
+    allow_metadata_backfill: bool = True,
+) -> dict[str, int | str]:
     global BCP_DISABLED_REASON
     BCP_DISABLED_REASON = None
 
@@ -133,14 +139,15 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
             chunk_dirs.append(chunk_dir)
 
     insert_columns = target_columns + ["LoadDate", "SFileName"]
-    column_definitions = ", ".join(f"[{column}] NVARCHAR(MAX) NULL" for column in target_columns)
+    column_definitions = ", ".join(f"[{column}] VARCHAR(4000) NULL" for column in target_columns)
     schema_name, object_name = table_name.split(".", maxsplit=1)
     conn = get_connection()
     try:
         cursor = conn.cursor()
 
         if _table_exists(cursor, schema_name, object_name):
-            _ensure_raw_table_metadata_columns(cursor, schema_name, object_name)
+            if allow_metadata_backfill:
+                _ensure_raw_table_metadata_columns(cursor, schema_name, object_name)
             actual_columns = _get_table_columns(cursor, schema_name, object_name)
             expected_columns = target_columns + RAW_METADATA_COLUMNS
             if actual_columns != expected_columns:
@@ -192,7 +199,8 @@ def load_csv_to_table(table_name: str, profile_config: dict, run_id: str | None 
             malformed_row_count += malformed_count
             repaired_row_count += repaired_count
 
-        _normalize_loaded_raw_columns(cursor, schema_name, object_name, target_columns)
+        if normalize_loaded_columns:
+            _normalize_loaded_raw_columns(cursor, schema_name, object_name, target_columns)
 
         if inserted_row_count == 0:
             raise ValueError(
@@ -480,10 +488,6 @@ def _run_bcp_load(table_name: str, bulk_file_path: Path, prefix: str) -> dict[st
         bcp_server,
         "-d",
         database,
-        "-U",
-        username,
-        "-P",
-        password,
         "-l",
         "15",
         "-C",
@@ -496,6 +500,12 @@ def _run_bcp_load(table_name: str, bulk_file_path: Path, prefix: str) -> dict[st
         "-h",
         "TABLOCK",
     ]
+
+    if username and password:
+        command.extend(["-U", username, "-P", password])
+    else:
+        command.append("-T")
+
     command.extend(_get_bcp_connection_flags(bcp_executable))
 
     diagnostics = {
@@ -1041,13 +1051,13 @@ def _ensure_raw_table_text_column_types(
         if details is None:
             continue
 
-        if details["data_type"] == "nvarchar" and details["max_length"] == -1:
+        if details["data_type"] == "varchar" and details["max_length"] == 4000:
             continue
 
         cursor.execute(
             f"""
             ALTER TABLE {schema_name}.{object_name}
-            ALTER COLUMN [{column_name}] NVARCHAR(MAX) NULL;
+            ALTER COLUMN [{column_name}] VARCHAR(4000) NULL;
             """
         )
 

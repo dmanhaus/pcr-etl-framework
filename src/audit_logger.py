@@ -295,7 +295,6 @@ def _get_prior_defined_sql_types(
             FROM audit.ColumnProfileLog
             WHERE TableName = ?
               AND CountStage = ?
-              AND DefinedSqlType NOT LIKE 'VARCHAR%'
         )
         SELECT ColumnName, DefinedSqlType
         FROM ranked_profiles

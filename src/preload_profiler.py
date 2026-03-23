@@ -249,10 +249,7 @@ def _merge_column_profiles(
         nullable = bool(aggregate_column_profile["blank_row_count"])
         aggregate_column_profile["nullable_flag"] = 1 if nullable else 0
         aggregate_column_profile["nullability"] = "NULL" if nullable else "NOT NULL"
-        max_string_length = aggregate_column_profile["max_string_length"] or 0
-        aggregate_column_profile["defined_sql_type"] = (
-            "VARCHAR(4000)" if int(max_string_length) > 100 else "VARCHAR(100)"
-        )
+        aggregate_column_profile["defined_sql_type"] = "VARCHAR(4000)"
 
 
 def _build_initial_column_profile(ordinal_position: int) -> dict[str, int | bool | str | None]:
@@ -287,7 +284,7 @@ def _finalize_column_profile(
 
     nullable = blank_row_count > 0
     nullability = "NULL" if nullable else "NOT NULL"
-    defined_sql_type = "VARCHAR(4000)" if (max_string_length or 0) > 100 else "VARCHAR(100)"
+    defined_sql_type = "VARCHAR(4000)"
 
     return {
         "ordinal_position": int(profile["ordinal_position"] or 0),
