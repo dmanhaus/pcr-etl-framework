@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from src import stg_loader
+
+
+class FakeCursor:
+    def __init__(self, profile_rows, raw_rows, row_count: int = 0) -> None:
+        self.profile_rows = profile_rows
+        self.raw_rows = raw_rows
+        self.row_count = row_count
+        self.executed_sql: list[str] = []
+        self.executed_params: list[tuple[object, ...]] = []
+        self._fetchall_result = []
+        self._fetchone_result = None
+
+    def execute(self, sql: str, *params) -> None:
+        self.executed_sql.append(sql)
+        self.executed_params.append(params)
+
+        if "FROM sys.schemas" in sql:
+            self._fetchone_result = (1,)
+            self._fetchall_result = []
+            return
+
+        if "FROM audit.ColumnProfileLog c" in sql:
+            self._fetchall_result = self.profile_rows
+            self._fetchone_result = None
+            return
+
+        if "FROM INFORMATION_SCHEMA.COLUMNS" in sql:
+            self._fetchall_result = self.raw_rows
+            self._fetchone_result = None
+            return
+
+        if "SELECT COUNT(*) FROM stg.ClaimReport140" in sql:
+            self._fetchone_result = (self.row_count,)
+            self._fetchall_result = []
+            return
+
+        self._fetchone_result = None
+        self._fetchall_result = []
+
+    def fetchall(self):
+        return self._fetchall_result
+
+    def fetchone(self):
+        return self._fetchone_result
+
+
+class FakeConnection:
+    def __init__(self, cursor: FakeCursor) -> None:
+        self._cursor = cursor
+        self.commit_calls = 0
+        self.rollback_calls = 0
+        self.closed = False
+
+    def cursor(self) -> FakeCursor:
+        return self._cursor
+
+    def commit(self) -> None:
+        self.commit_calls += 1
+
+    def rollback(self) -> None:
+        self.rollback_calls += 1
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_load_raw_to_staging_prefers_audited_profile_types(
+    monkeypatch,
+) -> None:
+    profile_rows = [
+        ("strClient", "VARCHAR(4000)", "NOT NULL"),
+        ("dClaimAmount", "MONEY", "NOT NULL"),
+        ("dtClaimInvoiceDate", "DATE", "NULL"),
+    ]
+    raw_rows = [
+        ("strClient", "varchar", 4000, None, None, "YES"),
+        ("dClaimAmount", "varchar", 4000, None, None, "YES"),
+        ("dtClaimInvoiceDate", "varchar", 4000, None, None, "YES"),
+    ]
+    cursor = FakeCursor(profile_rows=profile_rows, raw_rows=raw_rows, row_count=27)
+    connection = FakeConnection(cursor)
+
+    monkeypatch.setattr(stg_loader, "get_connection", lambda: connection)
+    monkeypatch.setattr(stg_loader, "insert_load_execution_log", lambda **_: None)
+
+    stg_loader.load_raw_to_staging(
+        source_table="raw.ClaimReport140",
+        staging_table="stg.ClaimReport140",
+        pipeline_name="ClaimReport140",
+        run_id="test1234",
+    )
+
+    combined_sql = "\n".join(cursor.executed_sql)
+    assert "CREATE TABLE stg.ClaimReport140" in combined_sql
+    assert "[dClaimAmount] MONEY NOT NULL" in combined_sql
+    assert "[dtClaimInvoiceDate] DATE NULL" in combined_sql
+    assert "TRY_CAST(NULLIF(LTRIM(RTRIM([dClaimAmount])), '') AS MONEY)" in combined_sql
+    assert "TRY_CAST(NULLIF(LTRIM(RTRIM([dtClaimInvoiceDate])), '') AS DATE)" in combined_sql
+    assert "INTO stg.ClaimReport140" not in combined_sql
+
+
+def test_load_raw_to_staging_falls_back_to_raw_schema_when_profile_missing(
+    monkeypatch,
+) -> None:
+    cursor = FakeCursor(
+        profile_rows=[],
+        raw_rows=[
+            ("strClient", "varchar", 4000, None, None, "YES"),
+            ("LoadDate", "datetime", None, None, None, "NO"),
+        ],
+        row_count=27,
+    )
+    connection = FakeConnection(cursor)
+
+    monkeypatch.setattr(stg_loader, "get_connection", lambda: connection)
+    monkeypatch.setattr(stg_loader, "insert_load_execution_log", lambda **_: None)
+
+    stg_loader.load_raw_to_staging(
+        source_table="raw.ClaimReport140",
+        staging_table="stg.ClaimReport140",
+    )
+
+    combined_sql = "\n".join(cursor.executed_sql)
+    assert "[strClient] VARCHAR(4000) NOT NULL" in combined_sql
+    assert "[LoadDate] DATETIME NOT NULL" in combined_sql
+    assert "CAST(ISNULL(NULLIF(LTRIM(RTRIM([strClient])), ''), '') AS VARCHAR(4000))" in combined_sql
+    assert "AS [LoadDate]" in combined_sql
