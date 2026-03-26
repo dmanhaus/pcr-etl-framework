@@ -15,13 +15,20 @@ def load_raw_to_staging(
     run_id: str | None = None,
 ) -> None:
     prefix = f"[run_id={run_id}] " if run_id else ""
-    all_rows = _get_raw_table_columns(source_table)
+    all_rows = _get_latest_column_profiles(source_table)
+    if not all_rows:
+        all_rows = _get_raw_table_columns(source_table)
 
     if not all_rows:
         raise RuntimeError(
             f"Staging load failed for {staging_table}: no column definitions found for {source_table}."
         )
 
+    column_definitions = ",\n".join(
+        f"    [{row['column_name']}] {row['defined_sql_type']} {row['nullability']}"
+        for row in all_rows
+    )
+    insert_columns = ", ".join(f"[{row['column_name']}]" for row in all_rows)
     select_columns = ",\n".join(
         f"    {_build_select_expression(row['column_name'], row['defined_sql_type'])} AS [{row['column_name']}]"
         for row in all_rows
@@ -41,9 +48,13 @@ def load_raw_to_staging(
             IF OBJECT_ID('{schema_name}.{object_name}', 'U') IS NOT NULL
                 DROP TABLE {schema_name}.{object_name};
 
+            CREATE TABLE {schema_name}.{object_name} (
+{column_definitions}
+            );
+
+            INSERT INTO {schema_name}.{object_name} ({insert_columns})
             SELECT
 {select_columns}
-            INTO {schema_name}.{object_name}
             FROM {source_table};
             """
         )
@@ -99,6 +110,48 @@ def _ensure_schema_exists(cursor, schema_name: str) -> None:
     )
     if cursor.fetchone() is None:
         cursor.execute(f"EXEC('CREATE SCHEMA [{schema_name}]')")
+
+
+def _get_latest_column_profiles(source_table: str) -> list[dict[str, str]]:
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            WITH latest_run AS (
+                SELECT TOP 1 RunID
+                FROM audit.ColumnProfileLog
+                WHERE TableName = ?
+                  AND CountStage = 'PRELOAD_CSV'
+                ORDER BY AutoId DESC
+            )
+            SELECT
+                c.ColumnName,
+                c.DefinedSqlType,
+                c.Nullability
+            FROM audit.ColumnProfileLog c
+            INNER JOIN latest_run lr
+                ON c.RunID = lr.RunID
+            WHERE c.TableName = ?
+              AND c.CountStage = 'PRELOAD_CSV'
+            ORDER BY
+                CASE WHEN c.OrdinalPosition IS NULL THEN 1 ELSE 0 END,
+                c.OrdinalPosition,
+                c.AutoId
+            """,
+            source_table,
+            source_table,
+        )
+        return [
+            {
+                "column_name": row[0],
+                "defined_sql_type": row[1],
+                "nullability": row[2],
+            }
+            for row in cursor.fetchall()
+        ]
+    finally:
+        conn.close()
 
 
 def _get_raw_table_columns(source_table: str) -> list[dict[str, str]]:
