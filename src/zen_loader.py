@@ -32,16 +32,19 @@ def append_staging_to_zen(
     started_at = datetime.now()
     try:
         cursor = conn.cursor()
+        _ensure_schema_exists(cursor, schema_name)
         logger.info(f"{prefix}Appending {staging_table} into {zen_table}")
 
         target_before = _get_table_row_count(cursor, zen_table, allow_missing=True)
+        if _table_exists(cursor, schema_name, object_name):
+            _ensure_zen_autoid_identity(cursor, schema_name, object_name, zen_table)
 
         cursor.execute(
             f"""
             IF OBJECT_ID('{schema_name}.{object_name}', 'U') IS NULL
             BEGIN
                 CREATE TABLE {schema_name}.{object_name} (
-                    [AutoId] BIGINT IDENTITY(1,1) NOT NULL,
+                    [AutoId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
 {column_definitions}
                 );
             END
@@ -180,3 +183,42 @@ def _table_exists(cursor, schema_name: str, object_name: str) -> bool:
         object_name,
     )
     return cursor.fetchone() is not None
+
+
+def _ensure_schema_exists(cursor, schema_name: str) -> None:
+    cursor.execute(
+        """
+        SELECT 1
+        FROM sys.schemas
+        WHERE name = ?
+        """,
+        schema_name,
+    )
+    if cursor.fetchone() is None:
+        cursor.execute(f"EXEC('CREATE SCHEMA [{schema_name}]')")
+
+
+def _ensure_zen_autoid_identity(
+    cursor,
+    schema_name: str,
+    object_name: str,
+    zen_table: str,
+) -> None:
+    cursor.execute(
+        """
+        SELECT COLUMNPROPERTY(
+            OBJECT_ID(QUOTENAME(?) + '.' + QUOTENAME(?)),
+            'AutoId',
+            'IsIdentity'
+        )
+        """,
+        schema_name,
+        object_name,
+    )
+    row = cursor.fetchone()
+    is_identity = int(row[0]) if row and row[0] is not None else 0
+    if is_identity != 1:
+        raise RuntimeError(
+            f"Zen load failed for {zen_table}: existing [AutoId] column is missing or not IDENTITY. "
+            "Drop and recreate the zen table before reloading."
+        )

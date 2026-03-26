@@ -3,10 +3,16 @@ import os
 from pathlib import Path
 
 from src.csv_row_repair import iter_repaired_csv_rows
+from src.csv_utils import (
+    ensure_max_csv_field_size,
+    trim_trailing_blank_header_columns,
+    trim_trailing_blank_row_values,
+)
 from src.logger import get_logger
 
 logger = get_logger()
 ENCODING_CANDIDATES = ["utf-8-sig", "utf-8", "cp1252", "latin-1"]
+ensure_max_csv_field_size()
 
 
 def profile_csv_file(
@@ -142,7 +148,7 @@ def _profile_open_csv_reader(
     if not has_header:
         raise ValueError("Pre-load profile failed: CSV profiling requires has_header=True.")
 
-    actual_columns = [column.strip() for column in first_row]
+    actual_columns = trim_trailing_blank_header_columns(first_row)
     duplicate_headers = sorted(
         {
             column
@@ -160,7 +166,9 @@ def _profile_open_csv_reader(
     repaired_row_count = 0
 
     for _, repaired_row, was_repaired in iter_repaired_csv_rows(
-        reader, expected_column_count, row_repair_strategy
+        _iter_trimmed_reader_rows(reader, expected_column_count),
+        expected_column_count,
+        row_repair_strategy,
     ):
         if repaired_row is None:
             malformed_row_count += 1
@@ -203,6 +211,11 @@ def _profile_open_csv_reader(
             for column_name, profile in column_length_profile.items()
         },
     }
+
+
+def _iter_trimmed_reader_rows(reader, expected_column_count: int):
+    for row in reader:
+        yield trim_trailing_blank_row_values(row, expected_column_count)
 
 
 def _merge_column_profiles(
@@ -281,7 +294,7 @@ def _finalize_column_profile(
     blank_row_count = int(profile["blank_row_count"] or 0)
     non_null_row_count = int(profile["non_null_row_count"] or 0)
     max_string_length = profile["max_string_length"]
-
+    
     nullable = blank_row_count > 0
     nullability = "NULL" if nullable else "NOT NULL"
     defined_sql_type = "VARCHAR(4000)"

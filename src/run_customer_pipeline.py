@@ -153,6 +153,8 @@ def run_pipeline(
     pipeline_name: str,
     profile_only: bool = False,
     raw_only: bool = False,
+    staging_only: bool = False,
+    zen_only: bool = False,
     write_individual_summary: bool = True,
 ) -> str:
     run_id = str(uuid.uuid4())[:8]
@@ -185,8 +187,17 @@ def run_pipeline(
 
         logger.info(f"[run_id={run_id}] Starting pipeline: {pipeline_name}")
 
+        if staging_only and not staging_table:
+            raise ValueError(
+                f"Pipeline '{pipeline_name}' does not define a staging_table for --staging-only."
+            )
+        if zen_only and (not staging_table or not target_table):
+            raise ValueError(
+                f"Pipeline '{pipeline_name}' must define both staging_table and target_table for --zen-only."
+            )
+
         # Run inbound CSV pre-load checks before any staging SQL executes
-        if "preload_profile" in pipeline:
+        if "preload_profile" in pipeline and not staging_only and not zen_only:
             logger.info(f"[run_id={run_id}] Running pre-load profile for {pipeline_name}")
             profile_started_at = datetime.now()
             profile_result = profile_csv_file(
@@ -304,6 +315,47 @@ def run_pipeline(
                 )
                 return run_id
 
+        if zen_only:
+            logger.info(f"[run_id={run_id}] Appending zen table for {pipeline_name}")
+            inserted_row_count = append_staging_to_zen(
+                staging_table=staging_table,
+                zen_table=target_table,
+                pipeline_name=pipeline_name,
+                run_id=run_id,
+            )
+            logger.info(
+                f"[run_id={run_id}] Appended {inserted_row_count} rows from "
+                f"{staging_table} into {target_table}"
+            )
+            source_count = get_row_count(staging_table)
+            target_count = get_row_count(target_table)
+            insert_table_row_count(
+                run_id=run_id,
+                pipeline_name=pipeline_name,
+                table_name=target_table,
+                source_file=staging_table,
+                count_stage="TARGET_LOAD",
+                row_count=inserted_row_count,
+                malformed_row_count=0,
+                repaired_row_count=0,
+                captured_at=datetime.now(),
+            )
+            update_pipeline_run_end(
+                run_id=run_id,
+                end_time=datetime.now(),
+                status="SUCCESS",
+                source_row_count=source_count,
+                target_row_count=target_count,
+                error_message=None,
+            )
+            logger.info(
+                f"[run_id={run_id}] Staging-to-zen append completed successfully for pipeline: "
+                f"{pipeline_name}"
+            )
+            if write_individual_summary:
+                _write_summary_csv(run_id)
+            return run_id
+
         if staging_table and not staging_sql_file:
             logger.info(f"[run_id={run_id}] Loading staging table for {pipeline_name}")
             load_raw_to_staging(
@@ -331,7 +383,7 @@ def run_pipeline(
                 captured_at=datetime.now(),
             )
 
-            if target_table:
+            if target_table and not staging_only:
                 logger.info(f"[run_id={run_id}] Appending zen table for {pipeline_name}")
                 inserted_row_count = append_staging_to_zen(
                     staging_table=staging_table,
@@ -485,6 +537,8 @@ def run_pipeline(
 def run_all_pipelines(
     profile_only: bool = False,
     raw_only: bool = False,
+    staging_only: bool = False,
+    zen_only: bool = False,
     max_parallel_pipelines: int = 1,
 ) -> None:
     config = load_pipeline_config()
@@ -493,6 +547,8 @@ def run_all_pipelines(
         pipeline_names=pipeline_names,
         profile_only=profile_only,
         raw_only=raw_only,
+        staging_only=staging_only,
+        zen_only=zen_only,
         max_parallel_pipelines=max_parallel_pipelines,
     )
 
@@ -501,12 +557,24 @@ def _run_pipeline_batch(
     pipeline_names: list[str],
     profile_only: bool,
     raw_only: bool,
+    staging_only: bool,
+    zen_only: bool,
     max_parallel_pipelines: int,
 ) -> None:
     total_pipelines = len(pipeline_names)
     failed_pipelines: list[str] = []
     completed_run_ids: list[str] = []
-    mode_label = "profile-only" if profile_only else "raw-only" if raw_only else "full-load"
+    mode_label = (
+        "profile-only"
+        if profile_only
+        else "raw-only"
+        if raw_only
+        else "staging-only"
+        if staging_only
+        else "zen-only"
+        if zen_only
+        else "full-load"
+    )
     batch_start_time = datetime.now()
     parallelism = _normalize_parallelism(max_parallel_pipelines, total_pipelines)
 
@@ -530,6 +598,8 @@ def _run_pipeline_batch(
                     pipeline_name,
                     profile_only=profile_only,
                     raw_only=raw_only,
+                    staging_only=staging_only,
+                    zen_only=zen_only,
                     write_individual_summary=False,
                 )
                 completed_run_ids.append(run_id)
@@ -570,6 +640,8 @@ def _run_pipeline_batch(
                     pipeline_names=pipeline_names,
                     profile_only=profile_only,
                     raw_only=raw_only,
+                    staging_only=staging_only,
+                    zen_only=zen_only,
                     batch_start_time=batch_start_time,
                     mode_label=mode_label,
                     total_pipelines=total_pipelines,
@@ -619,6 +691,8 @@ def _run_pipeline_batch(
                             pipeline_names=pipeline_names,
                             profile_only=profile_only,
                             raw_only=raw_only,
+                            staging_only=staging_only,
+                            zen_only=zen_only,
                             batch_start_time=batch_start_time,
                             mode_label=mode_label,
                             total_pipelines=total_pipelines,
@@ -647,6 +721,8 @@ def _submit_next_pipeline(
     pipeline_names: list[str],
     profile_only: bool,
     raw_only: bool,
+    staging_only: bool,
+    zen_only: bool,
     batch_start_time: datetime,
     mode_label: str,
     total_pipelines: int,
@@ -669,7 +745,15 @@ def _submit_next_pipeline(
         f"Batch progress: {pipeline_order} of {total_pipelines} pipelines "
         f"({mode_label}) - {pipeline_name}"
     )
-    future = executor.submit(run_pipeline, pipeline_name, profile_only, raw_only, False)
+    future = executor.submit(
+        run_pipeline,
+        pipeline_name,
+        profile_only,
+        raw_only,
+        staging_only,
+        zen_only,
+        False,
+    )
     active_futures[future] = (pipeline_name, pipeline_start_time, pipeline_order)
     return next_index + 1
 
@@ -701,6 +785,16 @@ def _parse_args() -> argparse.Namespace:
         help="Run preload profiling, load raw tables, and stop before staging/target tables.",
     )
     parser.add_argument(
+        "--staging-only",
+        action="store_true",
+        help="Skip pre-load/raw ingestion and rebuild staging from existing raw tables.",
+    )
+    parser.add_argument(
+        "--zen-only",
+        action="store_true",
+        help="Skip pre-load/raw/staging and append zen from existing staging tables.",
+    )
+    parser.add_argument(
         "--max-parallel-pipelines",
         type=int,
         default=1,
@@ -715,12 +809,17 @@ def _parse_args() -> argparse.Namespace:
 if __name__ == "__main__":
     args = _parse_args()
     try:
-        if args.profile_only and args.raw_only:
-            raise ValueError("--profile-only and --raw-only cannot be used together.")
+        enabled_modes = [args.profile_only, args.raw_only, args.staging_only, args.zen_only]
+        if sum(1 for mode in enabled_modes if mode) > 1:
+            raise ValueError(
+                "--profile-only, --raw-only, --staging-only, and --zen-only are mutually exclusive."
+            )
         if args.pipeline_name == "--all":
             run_all_pipelines(
                 profile_only=args.profile_only,
                 raw_only=args.raw_only,
+                staging_only=args.staging_only,
+                zen_only=args.zen_only,
                 max_parallel_pipelines=args.max_parallel_pipelines,
             )
         else:
@@ -732,6 +831,8 @@ if __name__ == "__main__":
                 args.pipeline_name,
                 profile_only=args.profile_only,
                 raw_only=args.raw_only,
+                staging_only=args.staging_only,
+                zen_only=args.zen_only,
             )
     except Exception as e:
         raise SystemExit(str(e))

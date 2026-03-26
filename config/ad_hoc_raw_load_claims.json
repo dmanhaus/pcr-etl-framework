@@ -1,0 +1,70 @@
+{
+  "ClaimReport131": {
+    "source_table": "raw.ClaimReport131",
+    "staging_table": "stg.ClaimReport131",
+    "target_table": "zen.ClaimReport131",
+    "preload_profile": {
+      "source_file": "D:\\RawData\\Claims\\ClaimReport131.csv",
+      "column_mappings": {
+        "strClient": "strClient",
+        "nClaimNumber": "nClaimNumber",
+        "strClaimVendorName": "strClaimVendorName",
+        "strClaimType": "strClaimType",
+        "txtClaimDescription": "txtClaimDescription",
+        "dClaimAmount": "dClaimAmount",
+        "strClaimStatus": "strClaimStatus",
+        "strClaimPO": "strClaimPO",
+        "strClaimInvoice": "strClaimInvoice",
+        "dtClaimInvoiceDate": "dtClaimInvoiceDate",
+        "strClaimCheckNumber": "strClaimCheckNumber",
+        "dtClaimCheckDate": "dtClaimCheckDate",
+        "strClaimReimbursementType": "strClaimReimbursementType",
+        "strClaimCreditMemo": "strClaimCreditMemo",
+        "nInvoiceNumber": "nInvoiceNumber",
+        "nFacilityID": "nFacilityID",
+        "strClaimCompanyNumber": "strClaimCompanyNumber",
+        "dtNoteAdded": "dtNoteAdded",
+        "txtNote": "txtNote"
+      },
+      "column_sql_types": {
+        "txtNote": "VARCHAR(MAX)"
+      },
+      "row_repair_strategy": "claims_free_text_merge",
+      "max_malformed_rows": 0,
+      "has_header": true,
+      "delimiter": ","
+    }
+  },
+  "ClaimReport140": {
+    "source_table": "raw.ClaimReport140",
+    "staging_table": "stg.ClaimReport140",
+    "target_table": "zen.ClaimReport140",
+    "preload_profile": {
+      "source_file": "D:\\RawData\\Claims\\ClaimReport140.csv",
+      "column_mappings": {
+        "strClient": "strClient",
+        "nClaimNumber": "nClaimNumber",
+        "strClaimVendorName": "strClaimVendorName",
+        "strClaimType": "strClaimType",
+        "txtClaimDescription": "txtClaimDescription",
+        "dClaimAmount": "dClaimAmount",
+        "strClaimStatus": "strClaimStatus",
+        "strClaimPO": "strClaimPO",
+        "strClaimInvoice": "strClaimInvoice",
+        "dtClaimInvoiceDate": "dtClaimInvoiceDate",
+        "strClaimCheckNumber": "strClaimCheckNumber",
+        "dtClaimCheckDate": "dtClaimCheckDate",
+        "strClaimReimbursementType": "strClaimReimbursementType",
+        "strClaimCreditMemo": "strClaimCreditMemo",
+        "nInvoiceNumber": "nInvoiceNumber",
+        "nFacilityID": "nFacilityID",
+        "strClaimCompanyNumber": "strClaimCompanyNumber",
+        "dtNoteAdded": "dtNoteAdded",
+        "txtNote": "txtNote"
+      },
+      "max_malformed_rows": 0,
+      "has_header": true,
+      "delimiter": ","
+    }
+  }
+}

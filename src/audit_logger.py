@@ -3,7 +3,49 @@ from datetime import datetime
 from src.db_connection import get_connection
 
 
+def _ensure_audit_schema_exists(cursor) -> None:
+    cursor.execute(
+        """
+        IF NOT EXISTS (SELECT 1 FROM sys.schemas WHERE name = 'audit')
+        BEGIN
+            EXEC('CREATE SCHEMA audit')
+        END
+        """
+    )
+
+
+def _ensure_pipeline_run_log_exists(cursor) -> None:
+    _ensure_audit_schema_exists(cursor)
+    cursor.execute(
+        """
+        IF OBJECT_ID('audit.PipelineRunLog', 'U') IS NULL
+        BEGIN
+            CREATE TABLE audit.PipelineRunLog (
+                PipelineRunID INT IDENTITY(1,1) PRIMARY KEY,
+                RunID VARCHAR(50) NOT NULL,
+                PipelineName VARCHAR(100) NOT NULL,
+                StartTime DATETIME2 NOT NULL,
+                EndTime DATETIME2 NULL,
+                Status VARCHAR(20) NOT NULL,
+                SourceTable VARCHAR(200) NULL,
+                TargetTable VARCHAR(200) NULL,
+                SourceRowCount INT NULL,
+                TargetRowCount INT NULL,
+                ErrorMessage VARCHAR(4000) NULL
+            );
+        END
+
+        IF COL_LENGTH('audit.PipelineRunLog', 'DurationMs') IS NULL
+        BEGIN
+            ALTER TABLE audit.PipelineRunLog
+            ADD DurationMs INT NULL;
+        END
+        """
+    )
+
+
 def _ensure_table_row_count_log_exists(cursor) -> None:
+    _ensure_audit_schema_exists(cursor)
     cursor.execute(
         """
         IF OBJECT_ID('audit.TableRowCountLog', 'U') IS NULL
@@ -40,6 +82,7 @@ def _ensure_table_row_count_log_exists(cursor) -> None:
 
 
 def _ensure_column_profile_log_exists(cursor) -> None:
+    _ensure_audit_schema_exists(cursor)
     cursor.execute(
         """
         IF OBJECT_ID('audit.ColumnProfileLog', 'U') IS NULL
@@ -106,6 +149,7 @@ def _ensure_column_profile_log_exists(cursor) -> None:
 
 
 def _ensure_load_execution_log_exists(cursor) -> None:
+    _ensure_audit_schema_exists(cursor)
     cursor.execute(
         """
         IF OBJECT_ID('audit.LoadExecutionLog', 'U') IS NULL
@@ -158,6 +202,7 @@ def insert_pipeline_run_start(
     conn = get_connection()
     try:
         cursor = conn.cursor()
+        _ensure_pipeline_run_log_exists(cursor)
         cursor.execute(
             """
             INSERT INTO audit.PipelineRunLog
@@ -187,6 +232,7 @@ def update_pipeline_run_end(
     conn = get_connection()
     try:
         cursor = conn.cursor()
+        _ensure_pipeline_run_log_exists(cursor)
 
         cursor.execute(
             """
@@ -282,6 +328,22 @@ def _get_prior_defined_sql_types(
     table_name: str,
     count_stage: str,
 ) -> dict[str, str]:
+    exact_match_types = _get_prior_defined_sql_types_for_table(cursor, table_name, count_stage)
+    if exact_match_types:
+        return exact_match_types
+
+    fallback_table_name = _strip_trailing_numeric_table_suffix(table_name)
+    if fallback_table_name == table_name:
+        return {}
+
+    return _get_prior_defined_sql_types_for_table(cursor, fallback_table_name, count_stage)
+
+
+def _get_prior_defined_sql_types_for_table(
+    cursor,
+    table_name: str,
+    count_stage: str,
+) -> dict[str, str]:
     cursor.execute(
         """
         WITH ranked_profiles AS (
@@ -304,6 +366,21 @@ def _get_prior_defined_sql_types(
         count_stage,
     )
     return {row[0]: row[1] for row in cursor.fetchall()}
+
+
+def _strip_trailing_numeric_table_suffix(table_name: str) -> str:
+    schema_name, object_name = table_name.split(".", maxsplit=1)
+    object_parts = object_name.split("_")
+    if len(object_parts) < 2:
+        return table_name
+
+    trailing_part = object_parts[-1]
+    preceding_part = object_parts[-2]
+    if not trailing_part.isdigit() or preceding_part.isdigit():
+        return table_name
+
+    base_name = "_".join(object_parts[:-1])
+    return f"{schema_name}.{base_name}"
 
 
 def insert_column_profile_rows(
@@ -331,8 +408,8 @@ def insert_column_profile_rows(
                 count_stage,
                 profile["ordinal_position"],
                 column_name,
-                profile["minimum_non_null_value"],
-                profile["maximum_non_null_value"],
+                _truncate_text(_safe_profile_text(profile["minimum_non_null_value"])),
+                _truncate_text(_safe_profile_text(profile["maximum_non_null_value"])),
                 profile["max_string_length"],
                 profile["blank_row_count"],
                 profile["non_null_row_count"],
@@ -457,3 +534,9 @@ def _truncate_text(value: str | None, max_length: int = 4000) -> str | None:
     if len(value) <= max_length:
         return value
     return value[: max_length - 3] + "..."
+
+
+def _safe_profile_text(value: int | str | None) -> str | None:
+    if value is None:
+        return None
+    return str(value)

@@ -5,6 +5,7 @@ from src.db_connection import get_connection
 from src.logger import get_logger
 
 logger = get_logger()
+RAW_METADATA_COLUMNS = {"LoadDate", "SFileName"}
 
 
 def load_raw_to_staging(
@@ -14,21 +15,16 @@ def load_raw_to_staging(
     run_id: str | None = None,
 ) -> None:
     prefix = f"[run_id={run_id}] " if run_id else ""
-    profile_rows = _get_latest_column_profiles(source_table)
+    all_rows = _get_raw_table_columns(source_table)
 
-    if not profile_rows:
+    if not all_rows:
         raise RuntimeError(
-            f"Staging load failed for {staging_table}: no ColumnProfileLog rows found for {source_table}."
+            f"Staging load failed for {staging_table}: no column definitions found for {source_table}."
         )
 
-    column_definitions = ",\n".join(
-        f"    [{row['column_name']}] {row['defined_sql_type']} {row['nullability']}"
-        for row in profile_rows
-    )
-    insert_columns = ", ".join(f"[{row['column_name']}]" for row in profile_rows)
     select_columns = ",\n".join(
         f"    {_build_select_expression(row['column_name'], row['defined_sql_type'])} AS [{row['column_name']}]"
-        for row in profile_rows
+        for row in all_rows
     )
 
     schema_name, object_name = staging_table.split(".", maxsplit=1)
@@ -37,6 +33,7 @@ def load_raw_to_staging(
     started_at = datetime.now()
     try:
         cursor = conn.cursor()
+        _ensure_schema_exists(cursor, schema_name)
         logger.info(f"{prefix}Rebuilding staging table {staging_table} from {source_table}")
 
         cursor.execute(
@@ -44,13 +41,9 @@ def load_raw_to_staging(
             IF OBJECT_ID('{schema_name}.{object_name}', 'U') IS NOT NULL
                 DROP TABLE {schema_name}.{object_name};
 
-            CREATE TABLE {schema_name}.{object_name} (
-{column_definitions}
-            );
-
-            INSERT INTO {schema_name}.{object_name} ({insert_columns})
             SELECT
 {select_columns}
+            INTO {schema_name}.{object_name}
             FROM {source_table};
             """
         )
@@ -95,70 +88,69 @@ def load_raw_to_staging(
         conn.close()
 
 
-def _get_latest_column_profiles(source_table: str) -> list[dict[str, str]]:
+def _ensure_schema_exists(cursor, schema_name: str) -> None:
+    cursor.execute(
+        """
+        SELECT 1
+        FROM sys.schemas
+        WHERE name = ?
+        """,
+        schema_name,
+    )
+    if cursor.fetchone() is None:
+        cursor.execute(f"EXEC('CREATE SCHEMA [{schema_name}]')")
+
+
+def _get_raw_table_columns(source_table: str) -> list[dict[str, str]]:
+    schema_name, object_name = source_table.split(".", maxsplit=1)
     conn = get_connection()
     try:
         cursor = conn.cursor()
         cursor.execute(
             """
-            WITH latest_run AS (
-                SELECT TOP 1 RunID
-                FROM audit.ColumnProfileLog
-                WHERE TableName = ?
-                  AND CountStage = 'PRELOAD_CSV'
-                ORDER BY AutoId DESC
-            )
             SELECT
-                c.ColumnName,
-                c.DefinedSqlType
-            FROM audit.ColumnProfileLog c
-            INNER JOIN latest_run lr
-                ON c.RunID = lr.RunID
-            WHERE c.TableName = ?
-              AND c.CountStage = 'PRELOAD_CSV'
-            ORDER BY c.AutoId
+                COLUMN_NAME,
+                DATA_TYPE,
+                CHARACTER_MAXIMUM_LENGTH,
+                NUMERIC_PRECISION,
+                NUMERIC_SCALE,
+                IS_NULLABLE
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = ?
+              AND TABLE_NAME = ?
+            ORDER BY ORDINAL_POSITION
             """,
-            source_table,
-            source_table,
+            schema_name,
+            object_name,
         )
-        return [
-            {
-                "column_name": row[0],
-                "defined_sql_type": row[1],
-                "nullability": _get_nullability_for_type(row[1]),
-            }
-            for row in cursor.fetchall()
-        ]
+        rows = []
+        for row in cursor.fetchall():
+            rows.append(
+                {
+                    "column_name": row[0],
+                    "defined_sql_type": _build_sql_type(
+                        data_type=row[1],
+                        character_maximum_length=row[2],
+                        numeric_precision=row[3],
+                        numeric_scale=row[4],
+                    ),
+                    "nullability": (
+                        "NULL"
+                        if row[0] in RAW_METADATA_COLUMNS and row[5] == "YES"
+                        else _get_nullability_for_type(
+                            _build_sql_type(
+                                data_type=row[1],
+                                character_maximum_length=row[2],
+                                numeric_precision=row[3],
+                                numeric_scale=row[4],
+                            )
+                        )
+                    ),
+                }
+            )
+        return rows
     finally:
         conn.close()
-
-
-def _get_table_row_count(cursor, table_name: str) -> int:
-    cursor.execute(f"SELECT COUNT(*) FROM {table_name}")
-    row = cursor.fetchone()
-    return int(row[0]) if row else 0
-
-
-def _build_select_expression(column_name: str, defined_sql_type: str) -> str:
-    quoted_column = f"[{column_name}]"
-    normalized_value = f"NULLIF(LTRIM(RTRIM({quoted_column})), '')"
-    upper_type = defined_sql_type.upper()
-
-    if _is_date_like_type(upper_type):
-        return f"TRY_CAST({normalized_value} AS {defined_sql_type})"
-
-    if _is_numeric_type(upper_type):
-        return (
-            f"COALESCE("
-            f"TRY_CAST({normalized_value} AS {defined_sql_type}), "
-            f"CAST(0 AS {defined_sql_type})"
-            f")"
-        )
-
-    if _is_varchar_type(upper_type):
-        return f"COALESCE({quoted_column}, '')"
-
-    return f"TRY_CAST({normalized_value} AS {defined_sql_type})"
 
 
 def _get_nullability_for_type(defined_sql_type: str) -> str:
@@ -173,6 +165,37 @@ def _get_nullability_for_type(defined_sql_type: str) -> str:
     return "NULL"
 
 
+def _get_table_row_count(cursor, table_name: str) -> int:
+    cursor.execute(f"SELECT COUNT(*) FROM {table_name}")
+    row = cursor.fetchone()
+    return int(row[0]) if row else 0
+
+
+def _build_select_expression(column_name: str, defined_sql_type: str) -> str:
+    quoted_column = f"[{column_name}]"
+    if column_name in RAW_METADATA_COLUMNS:
+        return quoted_column
+
+    normalized_value = f"NULLIF(LTRIM(RTRIM({quoted_column})), '')"
+    upper_type = defined_sql_type.upper()
+
+    if _is_date_like_type(upper_type):
+        return f"TRY_CAST({normalized_value} AS {defined_sql_type})"
+
+    if _is_numeric_type(upper_type):
+        return (
+            f"ISNULL("
+            f"TRY_CAST({normalized_value} AS {defined_sql_type}), "
+            f"CAST(0 AS {defined_sql_type})"
+            f")"
+        )
+
+    if _is_varchar_type(upper_type):
+        return f"CAST(ISNULL({normalized_value}, '') AS {defined_sql_type})"
+
+    return f"TRY_CAST({normalized_value} AS {defined_sql_type})"
+
+
 def _is_date_like_type(defined_sql_type: str) -> bool:
     return defined_sql_type.startswith(("DATE", "DATETIME", "SMALLDATETIME"))
 
@@ -185,3 +208,25 @@ def _is_numeric_type(defined_sql_type: str) -> bool:
 
 def _is_varchar_type(defined_sql_type: str) -> bool:
     return defined_sql_type.startswith(("VARCHAR", "NVARCHAR", "CHAR", "NCHAR"))
+
+
+def _build_sql_type(
+    data_type: str,
+    character_maximum_length: int | None,
+    numeric_precision: int | None,
+    numeric_scale: int | None,
+) -> str:
+    upper_type = data_type.upper()
+
+    if upper_type in {"VARCHAR", "NVARCHAR", "CHAR", "NCHAR", "VARBINARY", "BINARY"}:
+        if character_maximum_length == -1:
+            return f"{upper_type}(MAX)"
+        return f"{upper_type}({character_maximum_length})"
+
+    if upper_type in {"DECIMAL", "NUMERIC"}:
+        return f"{upper_type}({numeric_precision},{numeric_scale})"
+
+    if upper_type in {"DATETIME2", "DATETIMEOFFSET", "TIME"} and numeric_scale is not None:
+        return f"{upper_type}({numeric_scale})"
+
+    return upper_type

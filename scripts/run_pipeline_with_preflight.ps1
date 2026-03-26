@@ -2,6 +2,8 @@ param(
     [string]$RepoRoot = "C:\PCR\repos\pcr-etl-framework",
     [string]$PythonExe,
     [switch]$ProfileOnly,
+    [switch]$StagingOnly,
+    [switch]$ZenOnly,
     [switch]$All = $true,
     [string]$PipelineName,
     [switch]$AutoRestartSqlServer = $true,
@@ -177,6 +179,8 @@ function Get-CommandArgs {
     param(
         [bool]$RunAll,
         [bool]$ProfileOnly,
+        [bool]$StagingOnly,
+        [bool]$ZenOnly,
         [string]$PipelineName,
         [int]$MaxParallelPipelines
     )
@@ -185,6 +189,14 @@ function Get-CommandArgs {
 
     if ($ProfileOnly) {
         $args += "--profile-only"
+    }
+
+    if ($StagingOnly) {
+        $args += "--staging-only"
+    }
+
+    if ($ZenOnly) {
+        $args += "--zen-only"
     }
 
     if ($RunAll -and $MaxParallelPipelines -gt 1) {
@@ -251,7 +263,7 @@ try {
         exit 0
     }
 
-    $commandArgs = Get-CommandArgs -RunAll:$All -ProfileOnly:$ProfileOnly -PipelineName $PipelineName -MaxParallelPipelines $MaxParallelPipelines
+    $commandArgs = Get-CommandArgs -RunAll:$All -ProfileOnly:$ProfileOnly -StagingOnly:$StagingOnly -ZenOnly:$ZenOnly -PipelineName $PipelineName -MaxParallelPipelines $MaxParallelPipelines
     Write-Host "Starting pipeline command: $PythonExe $($commandArgs -join ' ')"
     & $PythonExe @commandArgs
     exit $LASTEXITCODE

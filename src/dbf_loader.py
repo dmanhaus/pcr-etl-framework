@@ -86,8 +86,7 @@ def load_dbf_to_table(
                 CREATE TABLE {schema_name}.{object_name} (
                     {column_definitions},
                     [LoadDate] DATETIME NOT NULL,
-                    [SFileName] VARCHAR(255) NOT NULL,
-                    [AutoId] INT IDENTITY(1,1) NOT NULL
+                    [SFileName] VARCHAR(255) NOT NULL
                 );
                 """
             )

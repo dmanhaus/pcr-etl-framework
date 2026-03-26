@@ -1,3 +1,6 @@
+import re
+
+
 def repair_csv_row(
     row: list[str], expected_column_count: int, repair_strategy: str | None = None
 ) -> list[str] | None:
@@ -33,8 +36,16 @@ def repair_csv_row_with_next(
         return _repair_porecline_description_row(row, expected_column_count), False
     if repair_strategy == "povagrmtln_quote_repair":
         return _repair_povagrmtln_quote_row(row, expected_column_count), False
+    if repair_strategy == "pricing_not_cardinal_description_stitch":
+        return _repair_pricing_not_cardinal_description_row(
+            row, expected_column_count, next_row
+        )
+    if repair_strategy == "uom_counts_invoice_gap_drop":
+        return _repair_uom_counts_invoice_gap_row(row, expected_column_count), False
     if repair_strategy == "mainvdtl_description_stitch":
         return _repair_mainvdtl_description_row(row, expected_column_count, next_row)
+    if repair_strategy == "claims_free_text_merge":
+        return _repair_claims_free_text_row(row, expected_column_count), False
     if repair_strategy == "distrib_line_description_stitch":
         lookahead_rows = [next_row] if next_row is not None else []
         return _repair_distrib_line_description_row(row, expected_column_count, lookahead_rows)
@@ -357,6 +368,91 @@ def _repair_povagrmtln_quote_row(
             return repaired_row
 
     return None
+
+
+def _repair_pricing_not_cardinal_description_row(
+    row: list[str], expected_column_count: int, next_row: list[str] | None = None
+) -> tuple[list[str] | None, bool]:
+    if next_row is None:
+        return None, False
+
+    description_index = 10
+
+    if len(row) == description_index + 1 and len(next_row) == expected_column_count - description_index:
+        repaired_row = (
+            row[:description_index]
+            + [f"{row[description_index]},{next_row[0]}"]
+            + next_row[1:]
+        )
+        if len(repaired_row) == expected_column_count:
+            return repaired_row, True
+
+    return None, False
+
+
+def _repair_uom_counts_invoice_gap_row(
+    row: list[str], expected_column_count: int
+) -> list[str] | None:
+    if len(row) != expected_column_count + 1:
+        return None
+
+    if len(row) <= 3 or row[2] != "":
+        return None
+
+    invoice_date = row[3].strip()
+    if len(invoice_date) != 10 or invoice_date[4] != "-" or invoice_date[7] != "-":
+        return None
+
+    repaired_row = row[:2] + row[3:]
+    return repaired_row if len(repaired_row) == expected_column_count else None
+
+
+def _repair_claims_free_text_row(
+    row: list[str], expected_column_count: int
+) -> list[str] | None:
+    if expected_column_count != 19 or len(row) <= expected_column_count:
+        return None
+
+    note_added_index = None
+    for index in range(len(row) - 1, -1, -1):
+        if _is_claims_datetime(row[index]):
+            note_added_index = index
+            break
+
+    if note_added_index is None:
+        return None
+
+    reimbursement_index = note_added_index - 5
+    if reimbursement_index < 12:
+        return None
+
+    middle_segment = row[4:reimbursement_index]
+    if len(middle_segment) < 8:
+        return None
+
+    description_parts = middle_segment[:-7]
+    if not description_parts:
+        return None
+
+    repaired_row = (
+        row[:4]
+        + [",".join(description_parts)]
+        + middle_segment[-7:]
+        + row[reimbursement_index : note_added_index + 1]
+        + [",".join(row[note_added_index + 1 :])]
+    )
+
+    return repaired_row if len(repaired_row) == expected_column_count else None
+
+
+def _is_claims_datetime(value: str) -> bool:
+    normalized = (value or "").strip()
+    if not normalized:
+        return False
+
+    return bool(
+        re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}(?: \d{1,2}:\d{2}(?::\d{2})?)?", normalized)
+    )
 
 
 def _repair_mainvdtl_description_row(

@@ -13,12 +13,18 @@ from tempfile import NamedTemporaryFile
 
 from src.audit_logger import insert_load_execution_log
 from src.csv_row_repair import iter_repaired_csv_rows
+from src.csv_utils import (
+    ensure_max_csv_field_size,
+    trim_trailing_blank_header_columns,
+    trim_trailing_blank_row_values,
+)
 from src.db_connection import get_connection_settings, get_connection
 from src.logger import get_logger
 from src.project_paths import PROJECT_ROOT
 
 logger = get_logger()
-RAW_METADATA_COLUMNS = ["LoadDate", "SFileName", "AutoId"]
+ensure_max_csv_field_size()
+RAW_METADATA_COLUMNS = ["LoadDate", "SFileName"]
 BCP_FIELD_TERMINATOR = "\x1f"
 BCP_BATCH_SIZE = 50000
 BCP_PACKET_SIZE = 65535
@@ -101,6 +107,10 @@ def load_csv_to_table(
     column_mappings = profile_config["column_mappings"]
     source_columns = list(column_mappings.keys())
     target_columns = list(column_mappings.values())
+    column_sql_types = _build_target_column_sql_types(
+        target_columns,
+        profile_config.get("column_sql_types"),
+    )
     delimiter = profile_config["delimiter"]
     has_header = profile_config["has_header"]
     chunk_size_mb = profile_config.get("chunk_size_mb")
@@ -139,11 +149,14 @@ def load_csv_to_table(
             chunk_dirs.append(chunk_dir)
 
     insert_columns = target_columns + ["LoadDate", "SFileName"]
-    column_definitions = ", ".join(f"[{column}] VARCHAR(4000) NULL" for column in target_columns)
+    column_definitions = ", ".join(
+        f"[{column}] {column_sql_types[column]} NULL" for column in target_columns
+    )
     schema_name, object_name = table_name.split(".", maxsplit=1)
     conn = get_connection()
     try:
         cursor = conn.cursor()
+        _ensure_schema_exists(cursor, schema_name)
 
         if _table_exists(cursor, schema_name, object_name):
             if allow_metadata_backfill:
@@ -161,8 +174,7 @@ def load_csv_to_table(
                 CREATE TABLE {schema_name}.{object_name} (
                     {column_definitions},
                     [LoadDate] DATETIME NOT NULL,
-                    [SFileName] VARCHAR(255) NOT NULL,
-                    [AutoId] INT IDENTITY(1,1) NOT NULL
+                    [SFileName] VARCHAR(255) NOT NULL
                 );
                 """
             )
@@ -175,7 +187,12 @@ def load_csv_to_table(
         # bcp runs through a separate connection, so the truncate must be committed
         # before bulk load begins or the new session can block on our open transaction.
         conn.commit()
-        _ensure_raw_table_text_column_types(cursor, schema_name, object_name, target_columns)
+        _ensure_raw_table_text_column_types(
+            cursor,
+            schema_name,
+            object_name,
+            column_sql_types,
+        )
         conn.commit()
 
         for input_file, source_file in prepared_inputs:
@@ -250,6 +267,20 @@ def _normalize_csv_value(value: str | None) -> str | None:
     return stripped_value
 
 
+def _build_target_column_sql_types(
+    target_columns: list[str],
+    configured_column_sql_types: dict[str, str] | None,
+) -> dict[str, str]:
+    configured_column_sql_types = configured_column_sql_types or {}
+    column_sql_types: dict[str, str] = {}
+
+    for column_name in target_columns:
+        configured_sql_type = configured_column_sql_types.get(column_name, "VARCHAR(4000)")
+        column_sql_types[column_name] = _normalize_raw_text_sql_type(configured_sql_type)
+
+    return column_sql_types
+
+
 def _load_chunk_with_bcp(
     cursor,
     table_name: str,
@@ -273,7 +304,7 @@ def _load_chunk_with_bcp(
         reader = csv.reader(f, delimiter=delimiter)
 
         try:
-            header = next(reader)
+            header = trim_trailing_blank_header_columns(next(reader))
         except StopIteration as e:
             raise ValueError(f"Raw load failed: CSV file has no data rows to load: {input_file}") from e
 
@@ -296,7 +327,9 @@ def _load_chunk_with_bcp(
             bulk_file_path = Path(bulk_file.name)
             try:
                 for row_number, repaired_row, was_repaired in iter_repaired_csv_rows(
-                    reader, expected_column_count, row_repair_strategy
+                    _iter_trimmed_reader_rows(reader, expected_column_count),
+                    expected_column_count,
+                    row_repair_strategy,
                 ):
                     if repaired_row is None:
                         malformed_row_count += 1
@@ -338,18 +371,19 @@ def _load_chunk_with_bcp(
         )
         bcp_started_at = datetime.now()
         try:
-            max_auto_id_before_load = _get_table_max_auto_id(cursor, table_name)
             diagnostics = _run_bcp_load(table_name, bulk_file_path, prefix)
             inserted_row_count = _get_loaded_chunk_row_count(
                 cursor=cursor,
                 table_name=table_name,
-                max_auto_id_before_load=max_auto_id_before_load,
+                load_timestamp=load_timestamp,
+                source_file_string=source_file_string,
             )
             if inserted_row_count != row_count:
                 _delete_loaded_chunk_rows(
                     cursor=cursor,
                     table_name=table_name,
-                    max_auto_id_before_load=max_auto_id_before_load,
+                    load_timestamp=load_timestamp,
+                    source_file_string=source_file_string,
                 )
                 raise BcpLoadError(
                     (
@@ -454,6 +488,11 @@ def _load_chunk_with_bcp(
 
     os.remove(bulk_file_path)
     return row_count, malformed_row_count, repaired_row_count
+
+
+def _iter_trimmed_reader_rows(reader, expected_column_count: int):
+    for row in reader:
+        yield trim_trailing_blank_row_values(row, expected_column_count)
 
 
 def _normalize_bcp_value(value: str | None) -> str:
@@ -594,7 +633,7 @@ def _run_bcp_load(table_name: str, bulk_file_path: Path, prefix: str) -> dict[st
 def _build_raw_bcp_format_text(table_name: str) -> str:
     column_specs = []
     schema_name, object_name = table_name.split(".", maxsplit=1)
-    raw_columns = _get_non_identity_raw_columns(schema_name, object_name)
+    raw_columns = _get_raw_columns(schema_name, object_name)
 
     for index, column_name in enumerate(raw_columns, start=1):
         if index == len(raw_columns):
@@ -615,7 +654,7 @@ def _build_raw_bcp_format_text(table_name: str) -> str:
     return "\n".join(["14.0", str(len(column_specs)), *column_specs]) + "\n"
 
 
-def _get_non_identity_raw_columns(schema_name: str, object_name: str) -> list[str]:
+def _get_raw_columns(schema_name: str, object_name: str) -> list[str]:
     conn = get_connection()
     try:
         cursor = conn.cursor()
@@ -629,7 +668,7 @@ def _get_non_identity_raw_columns(schema_name: str, object_name: str) -> list[st
             schema_name,
             object_name,
         )
-        return [row[0] for row in cursor.fetchall() if row[0] != "AutoId"]
+        return [row[0] for row in cursor.fetchall()]
     finally:
         conn.close()
 
@@ -785,15 +824,19 @@ def _load_chunk_with_pyodbc(
 def _get_loaded_chunk_row_count(
     cursor,
     table_name: str,
-    max_auto_id_before_load: int,
+    load_timestamp: datetime,
+    source_file_string: str,
 ) -> int:
+    load_timestamp_text = load_timestamp.strftime("%Y-%m-%d %H:%M:%S")
     cursor.execute(
         f"""
         SELECT COUNT(*)
         FROM {table_name}
-        WHERE [AutoId] > ?
+        WHERE [LoadDate] = ?
+          AND [SFileName] = ?
         """,
-        max_auto_id_before_load,
+        load_timestamp_text,
+        source_file_string,
     )
     result = cursor.fetchone()
     return int(result[0]) if result else 0
@@ -802,21 +845,19 @@ def _get_loaded_chunk_row_count(
 def _delete_loaded_chunk_rows(
     cursor,
     table_name: str,
-    max_auto_id_before_load: int,
+    load_timestamp: datetime,
+    source_file_string: str,
 ) -> None:
+    load_timestamp_text = load_timestamp.strftime("%Y-%m-%d %H:%M:%S")
     cursor.execute(
         f"""
         DELETE FROM {table_name}
-        WHERE [AutoId] > ?
+        WHERE [LoadDate] = ?
+          AND [SFileName] = ?
         """,
-        max_auto_id_before_load,
+        load_timestamp_text,
+        source_file_string,
     )
-
-
-def _get_table_max_auto_id(cursor, table_name: str) -> int:
-    cursor.execute(f"SELECT ISNULL(MAX([AutoId]), 0) FROM {table_name}")
-    result = cursor.fetchone()
-    return int(result[0]) if result else 0
 
 
 def _normalize_loaded_raw_columns(
@@ -952,6 +993,19 @@ def _table_exists(cursor, schema_name: str, object_name: str) -> bool:
     return cursor.fetchone() is not None
 
 
+def _ensure_schema_exists(cursor, schema_name: str) -> None:
+    cursor.execute(
+        """
+        SELECT 1
+        FROM sys.schemas
+        WHERE name = ?
+        """,
+        schema_name,
+    )
+    if cursor.fetchone() is None:
+        cursor.execute(f"EXEC('CREATE SCHEMA [{schema_name}]')")
+
+
 def _get_table_columns(cursor, schema_name: str, object_name: str) -> list[str]:
     cursor.execute(
         """
@@ -1011,22 +1065,13 @@ def _ensure_raw_table_metadata_columns(cursor, schema_name: str, object_name: st
             """
         )
 
-    if not _column_exists(cursor, schema_name, object_name, "AutoId"):
-        cursor.execute(
-            f"""
-            ALTER TABLE {qualified_table}
-            ADD [AutoId] INT IDENTITY(1,1) NOT NULL;
-            """
-        )
-
-
 def _ensure_raw_table_text_column_types(
     cursor,
     schema_name: str,
     object_name: str,
-    target_columns: list[str],
+    column_sql_types: dict[str, str],
 ) -> None:
-    if not target_columns:
+    if not column_sql_types:
         return
 
     cursor.execute(
@@ -1046,20 +1091,48 @@ def _ensure_raw_table_text_column_types(
         for row in cursor.fetchall()
     }
 
-    for column_name in target_columns:
+    for column_name, expected_sql_type in column_sql_types.items():
         details = column_details.get(column_name)
         if details is None:
             continue
 
-        if details["data_type"] == "varchar" and details["max_length"] == 4000:
+        if _column_matches_expected_sql_type(details, expected_sql_type):
             continue
 
         cursor.execute(
             f"""
             ALTER TABLE {schema_name}.{object_name}
-            ALTER COLUMN [{column_name}] VARCHAR(4000) NULL;
+            ALTER COLUMN [{column_name}] {expected_sql_type} NULL;
             """
         )
+
+
+def _column_matches_expected_sql_type(
+    details: dict[str, object | None],
+    expected_sql_type: str,
+) -> bool:
+    expected_upper = expected_sql_type.upper()
+    data_type = str(details["data_type"]).upper()
+    max_length = details["max_length"]
+
+    if expected_upper == "VARCHAR(MAX)":
+        return data_type == "VARCHAR" and max_length == -1
+
+    if expected_upper == "VARCHAR(4000)":
+        return data_type == "VARCHAR" and max_length == 4000
+
+    return False
+
+
+def _normalize_raw_text_sql_type(sql_type: str) -> str:
+    normalized = sql_type.strip().upper()
+    if normalized in {"VARCHAR(4000)", "VARCHAR(MAX)"}:
+        return normalized
+
+    raise ValueError(
+        "Raw load failed: only VARCHAR(4000) and VARCHAR(MAX) are supported "
+        f"for column_sql_types overrides, got {sql_type!r}."
+    )
 
 
 def _column_exists(cursor, schema_name: str, object_name: str, column_name: str) -> bool:
