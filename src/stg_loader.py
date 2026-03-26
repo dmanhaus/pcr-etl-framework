@@ -15,9 +15,12 @@ def load_raw_to_staging(
     run_id: str | None = None,
 ) -> None:
     prefix = f"[run_id={run_id}] " if run_id else ""
-    all_rows = _get_latest_column_profiles(source_table)
-    if not all_rows:
-        all_rows = _get_raw_table_columns(source_table)
+    raw_rows = _get_raw_table_columns(source_table)
+    profile_rows = _get_latest_column_profiles(source_table)
+    if profile_rows:
+        all_rows = _merge_profile_rows_with_raw_metadata(profile_rows, raw_rows)
+    else:
+        all_rows = raw_rows
 
     if not all_rows:
         raise RuntimeError(
@@ -51,7 +54,10 @@ def load_raw_to_staging(
             CREATE TABLE {schema_name}.{object_name} (
 {column_definitions}
             );
-
+            """
+        )
+        cursor.execute(
+            f"""
             INSERT INTO {schema_name}.{object_name} ({insert_columns})
             SELECT
 {select_columns}
@@ -152,6 +158,25 @@ def _get_latest_column_profiles(source_table: str) -> list[dict[str, str]]:
         ]
     finally:
         conn.close()
+
+
+def _merge_profile_rows_with_raw_metadata(
+    profile_rows: list[dict[str, str]],
+    raw_rows: list[dict[str, str]],
+) -> list[dict[str, str]]:
+    raw_metadata_by_name = {
+        row["column_name"]: row
+        for row in raw_rows
+        if row["column_name"] in RAW_METADATA_COLUMNS
+    }
+    merged_rows = list(profile_rows)
+
+    for metadata_column in ("LoadDate", "SFileName"):
+        metadata_row = raw_metadata_by_name.get(metadata_column)
+        if metadata_row is not None:
+            merged_rows.append(metadata_row)
+
+    return merged_rows
 
 
 def _get_raw_table_columns(source_table: str) -> list[dict[str, str]]:

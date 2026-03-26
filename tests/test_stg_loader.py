@@ -81,6 +81,8 @@ def test_load_raw_to_staging_prefers_audited_profile_types(
         ("strClient", "varchar", 4000, None, None, "YES"),
         ("dClaimAmount", "varchar", 4000, None, None, "YES"),
         ("dtClaimInvoiceDate", "varchar", 4000, None, None, "YES"),
+        ("LoadDate", "datetime", None, None, None, "NO"),
+        ("SFileName", "varchar", 255, None, None, "NO"),
     ]
     cursor = FakeCursor(profile_rows=profile_rows, raw_rows=raw_rows, row_count=27)
     connection = FakeConnection(cursor)
@@ -99,8 +101,12 @@ def test_load_raw_to_staging_prefers_audited_profile_types(
     assert "CREATE TABLE stg.ClaimReport140" in combined_sql
     assert "[dClaimAmount] MONEY NOT NULL" in combined_sql
     assert "[dtClaimInvoiceDate] DATE NULL" in combined_sql
+    assert "[LoadDate] DATETIME NOT NULL" in combined_sql
+    assert "[SFileName] VARCHAR(255) NOT NULL" in combined_sql
     assert "TRY_CAST(NULLIF(LTRIM(RTRIM([dClaimAmount])), '') AS MONEY)" in combined_sql
     assert "TRY_CAST(NULLIF(LTRIM(RTRIM([dtClaimInvoiceDate])), '') AS DATE)" in combined_sql
+    assert "SELECT\n    [LoadDate] AS [LoadDate]" in combined_sql
+    assert "[SFileName] AS [SFileName]" in combined_sql
     assert "INTO stg.ClaimReport140" not in combined_sql
 
 
