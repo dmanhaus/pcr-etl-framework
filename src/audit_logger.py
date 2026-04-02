@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 
 from src.db_connection import get_connection
@@ -104,6 +105,8 @@ def _ensure_column_profile_log_exists(cursor) -> None:
                 NullableFlag BIT NOT NULL,
                 Nullability VARCHAR(10) NOT NULL,
                 DefinedSqlType VARCHAR(100) NOT NULL,
+                MinMaxValueTypeMismatchFlag BIT NOT NULL
+                    CONSTRAINT DF_ColumnProfileLog_MinMaxValueTypeMismatchFlag DEFAULT (0),
                 CapturedAt DATETIME2 NOT NULL,
                 AutoId BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY
             );
@@ -131,6 +134,14 @@ def _ensure_column_profile_log_exists(cursor) -> None:
         BEGIN
             ALTER TABLE audit.ColumnProfileLog
             ADD OrdinalPosition INT NULL;
+        END
+
+        IF COL_LENGTH('audit.ColumnProfileLog', 'MinMaxValueTypeMismatchFlag') IS NULL
+        BEGIN
+            ALTER TABLE audit.ColumnProfileLog
+            ADD MinMaxValueTypeMismatchFlag BIT NOT NULL
+                CONSTRAINT DF_ColumnProfileLog_MinMaxValueTypeMismatchFlag DEFAULT (0)
+                WITH VALUES;
         END
 
         IF COL_LENGTH('audit.ColumnProfileLog', 'AutoId') IS NOT NULL
@@ -398,28 +409,35 @@ def insert_column_profile_rows(
         cursor = conn.cursor()
         _ensure_column_profile_log_exists(cursor)
         prior_defined_sql_types = _get_prior_defined_sql_types(cursor, table_name, count_stage)
-        rows = [
-            (
-                run_id,
-                pipeline_name,
-                table_name,
-                source_file,
-                source_folder_path,
-                count_stage,
-                profile["ordinal_position"],
-                column_name,
-                _truncate_text(_safe_profile_text(profile["minimum_non_null_value"])),
-                _truncate_text(_safe_profile_text(profile["maximum_non_null_value"])),
-                profile["max_string_length"],
-                profile["blank_row_count"],
-                profile["non_null_row_count"],
-                profile["nullable_flag"],
-                profile["nullability"],
-                prior_defined_sql_types.get(column_name, profile["defined_sql_type"]),
-                captured_at,
+        rows = []
+        for column_name, profile in column_length_profile.items():
+            minimum_non_null_value = _truncate_text(_safe_profile_text(profile["minimum_non_null_value"]))
+            maximum_non_null_value = _truncate_text(_safe_profile_text(profile["maximum_non_null_value"]))
+            rows.append(
+                (
+                    run_id,
+                    pipeline_name,
+                    table_name,
+                    source_file,
+                    source_folder_path,
+                    count_stage,
+                    profile["ordinal_position"],
+                    column_name,
+                    minimum_non_null_value,
+                    maximum_non_null_value,
+                    profile["max_string_length"],
+                    profile["blank_row_count"],
+                    profile["non_null_row_count"],
+                    profile["nullable_flag"],
+                    profile["nullability"],
+                    prior_defined_sql_types.get(column_name, profile["defined_sql_type"]),
+                    _compute_min_max_value_type_mismatch_flag(
+                        minimum_non_null_value,
+                        maximum_non_null_value,
+                    ),
+                    captured_at,
+                )
             )
-            for column_name, profile in column_length_profile.items()
-        ]
 
         if not rows:
             return
@@ -444,9 +462,10 @@ def insert_column_profile_rows(
                     NullableFlag,
                     Nullability,
                     DefinedSqlType,
+                    MinMaxValueTypeMismatchFlag,
                     CapturedAt
                 )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             rows,
         )
@@ -540,3 +559,62 @@ def _safe_profile_text(value: int | str | None) -> str | None:
     if value is None:
         return None
     return str(value)
+
+
+def _compute_min_max_value_type_mismatch_flag(
+    minimum_non_null_value: str | None,
+    maximum_non_null_value: str | None,
+) -> int:
+    minimum_value_type = _infer_profile_value_type(minimum_non_null_value)
+    maximum_value_type = _infer_profile_value_type(maximum_non_null_value)
+
+    if minimum_value_type is None or maximum_value_type is None:
+        return 0
+
+    return 1 if minimum_value_type != maximum_value_type else 0
+
+
+def _infer_profile_value_type(value: str | None) -> str | None:
+    if value is None:
+        return None
+
+    normalized_value = value.strip()
+    if normalized_value == "":
+        return None
+
+    if _is_datetime_like_value(normalized_value):
+        return "date"
+
+    if _is_numeric_like_value(normalized_value):
+        return "numeric"
+
+    return "text"
+
+
+def _is_numeric_like_value(value: str) -> bool:
+    normalized_value = value.replace(",", "")
+    return bool(re.fullmatch(r"[+-]?(?:\d+\.?\d*|\.\d+)", normalized_value))
+
+
+def _is_datetime_like_value(value: str) -> bool:
+    datetime_formats = (
+        "%Y-%m-%d",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M",
+        "%m/%d/%Y",
+        "%m/%d/%Y %H:%M:%S",
+        "%m/%d/%Y %H:%M",
+        "%m/%d/%Y %I:%M:%S %p",
+        "%m/%d/%Y %I:%M %p",
+    )
+
+    for datetime_format in datetime_formats:
+        try:
+            datetime.strptime(value, datetime_format)
+            return True
+        except ValueError:
+            continue
+
+    return False

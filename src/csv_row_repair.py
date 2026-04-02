@@ -26,6 +26,8 @@ def repair_csv_row_with_next(
         return _repair_pomessage_comment_row(row, expected_column_count), False
     if repair_strategy == "poitemven_item_desc_merge":
         return _repair_poitemven_item_desc_row(row, expected_column_count), False
+    if repair_strategy == "poline_description_stitch":
+        return _repair_poline_description_row(row, expected_column_count), False
     if repair_strategy == "poaocdtl_match_detail_merge":
         return _repair_poaocdtl_match_detail_row(row, expected_column_count), False
     if repair_strategy == "itemmast_description_split":
@@ -34,6 +36,8 @@ def repair_csv_row_with_next(
         return _repair_maaocdtl_detail_row(row, expected_column_count), False
     if repair_strategy == "porecline_description_merge":
         return _repair_porecline_description_row(row, expected_column_count), False
+    if repair_strategy == "poreturnln_description_merge":
+        return _repair_poreturnln_description_row(row, expected_column_count), False
     if repair_strategy == "povagrmtln_quote_repair":
         return _repair_povagrmtln_quote_row(row, expected_column_count), False
     if repair_strategy == "pricing_not_cardinal_description_stitch":
@@ -154,6 +158,20 @@ def _repair_pomessage_comment_row(
 def _repair_poitemven_item_desc_row(
     row: list[str], expected_column_count: int
 ) -> list[str] | None:
+    # Some exports collapse VEN-ITEM-DESC + VBUY-UOM + VPRI-UOM + MANUF-CODE into one ",,," blob.
+    if len(row) == expected_column_count - 3 and ",,," in row[4]:
+        left_value, right_value = row[4].split(",,,", 1)
+        repaired_row = row[:4] + [left_value, "", "", right_value] + row[5:]
+        return repaired_row if len(repaired_row) == expected_column_count else None
+
+    # Variant where the ",,," continuation lands in the next physical column.
+    if len(row) == expected_column_count - 2 and len(row) > 5 and row[5].startswith(",,,"):
+        merged_value = f"{row[4]}{row[5]}"
+        if ",,," in merged_value:
+            left_value, right_value = merged_value.split(",,,", 1)
+            repaired_row = row[:4] + [left_value, "", "", right_value] + row[6:]
+            return repaired_row if len(repaired_row) == expected_column_count else None
+
     if len(row) == expected_column_count - 1:
         comma_positions = [index for index, value in enumerate(row) if "," in value]
         if len(comma_positions) != 1 or comma_positions[0] not in (3, 4):
@@ -172,6 +190,59 @@ def _repair_poitemven_item_desc_row(
         desc_parts = row[4 : len(row) - tail_column_count]
         repaired_row = row[:4] + [",".join(desc_parts)] + row[len(row) - tail_column_count :]
         return repaired_row if len(repaired_row) == expected_column_count else None
+
+    return None
+
+
+def _repair_poline_description_row(
+    row: list[str], expected_column_count: int
+) -> list[str] | None:
+    description_index = 8
+    created_by_index = 140
+    created_by_value = "COVENANT"
+
+    if len(row) == expected_column_count - 1 and "," in row[description_index]:
+        left_value, right_value = row[description_index].rsplit(",", 1)
+        repaired_row = row[:description_index] + [left_value, right_value] + row[description_index + 1 :]
+        if len(repaired_row) == expected_column_count:
+            return repaired_row
+
+    if len(row) > expected_column_count:
+        surplus = len(row) - expected_column_count
+        repaired_row = (
+            row[:description_index]
+            + [",".join(row[description_index : description_index + surplus + 1])]
+            + row[description_index + surplus + 1 :]
+        )
+        if len(repaired_row) == expected_column_count:
+            return repaired_row
+
+    # Some late-file rows collapse the tail section; right-align around CREATED-BY.
+    if len(row) < expected_column_count and created_by_value in row:
+        created_by_position = row.index(created_by_value)
+        prefix = row[:created_by_position]
+        tail = row[created_by_position:]
+
+        if len(tail) == 2 and tail[1].count(",") >= 60:
+            tail = [tail[0]] + tail[1].split(",", 8)
+
+        if len(tail) == 11 and tail[-1] == "":
+            tail = tail[:-1]
+
+        if len(tail) == 10 and len(prefix) <= created_by_index:
+            repaired_row = (
+                prefix
+                + ([""] * (created_by_index - len(prefix)))
+                + tail
+            )
+            if len(repaired_row) == expected_column_count:
+                return repaired_row
+
+    # If the record simply drops trailing blank columns, pad them.
+    if len(row) < expected_column_count and row and row[-1] == "":
+        repaired_row = row + ([""] * (expected_column_count - len(row)))
+        if len(repaired_row) == expected_column_count:
+            return repaired_row
 
     return None
 
@@ -320,6 +391,30 @@ def _repair_porecline_description_row(
             + row[12:40]
             + tail_values
             + row[41:]
+        )
+        if len(repaired_row) == expected_column_count:
+            return repaired_row
+
+    return None
+
+
+def _repair_poreturnln_description_row(
+    row: list[str], expected_column_count: int
+) -> list[str] | None:
+    description_index = 13
+
+    if len(row) == expected_column_count - 1 and "," in row[description_index]:
+        left_value, right_value = row[description_index].rsplit(",", 1)
+        repaired_row = row[:description_index] + [left_value, right_value] + row[description_index + 1 :]
+        if len(repaired_row) == expected_column_count:
+            return repaired_row
+
+    if len(row) > expected_column_count:
+        surplus = len(row) - expected_column_count
+        repaired_row = (
+            row[:description_index]
+            + [",".join(row[description_index : description_index + surplus + 1])]
+            + row[description_index + surplus + 1 :]
         )
         if len(repaired_row) == expected_column_count:
             return repaired_row
