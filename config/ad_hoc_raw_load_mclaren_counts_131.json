@@ -1,0 +1,49 @@
+{
+  "MHC_2025_COUNTS_131": {
+    "source_table": "raw.MHC_2025_COUNTS_131",
+    "staging_table": "stg.MHC_2025_COUNTS_131",
+    "target_table": "zen.MHC_2025_COUNTS_131",
+    "preload_profile": {
+      "source_file": "D:\\RawData\\McLaren\\131_MHC_2025_COUNTS_pipe.txt",
+      "column_mappings": {
+        "VENDORNAME": "VENDORNAME",
+        "INVOICE": "INVOICE",
+        "INVOICEDAT": "INVOICEDAT",
+        "PURCHASEOR": "PURCHASEOR",
+        "INVOICEAMO": "INVOICEAMO",
+        "ABSAMOUNT": "ABSAMOUNT",
+        "PCRTAT": "PCRTAT",
+        "PCRCOMMENT": "PCRCOMMENT",
+        "PAYDATE": "PAYDATE",
+        "TRANSACTIO": "TRANSACTIO",
+        "TRANSACTI2": "TRANSACTI2",
+        "BANKCHECKA": "BANKCHECKA",
+        "DISCOUNTAM": "DISCOUNTAM",
+        "NETPAYMENT": "NETPAYMENT",
+        "VENDORID": "VENDORID",
+        "VOUCHERNUM": "VOUCHERNUM",
+        "INVOICETYP": "INVOICETYP",
+        "CANCELSEQU": "CANCELSEQU",
+        "TERMSCODE": "TERMSCODE",
+        "PAYMENTMET": "PAYMENTMET",
+        "TAXABLEAMO": "TAXABLEAMO",
+        "VOIDDATE": "VOIDDATE",
+        "PTOTAL": "PTOTAL",
+        "INV_NOLEAD": "INV_NOLEAD",
+        "INVNOCHAR": "INVNOCHAR",
+        "PAYMENTCOU": "PAYMENTCOU",
+        "DGCOUNT": "DGCOUNT",
+        "NGCOUNT": "NGCOUNT",
+        "NDCOUNT": "NDCOUNT",
+        "GOCOUNT": "GOCOUNT",
+        "PAIDDAYS": "PAIDDAYS",
+        "COMPANYCOD": "COMPANYCOD",
+        "COMPANYNAM": "COMPANYNAM",
+        "PAYABLESIN": "PAYABLESIN"
+      },
+      "max_malformed_rows": 0,
+      "has_header": true,
+      "delimiter": "|"
+    }
+  }
+}

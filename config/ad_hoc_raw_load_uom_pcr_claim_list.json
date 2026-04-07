@@ -1,0 +1,25 @@
+{
+  "PCRClaimList": {
+    "source_table": "raw.PCRClaimList",
+    "staging_table": "stg.PCRClaimList",
+    "target_table": "zen.PCRClaimList",
+    "preload_profile": {
+      "source_file": "D:\\RawData\\UofM_Sparrow\\PCR_Claim_List.csv",
+      "column_mappings": {
+        "BOX": "BOX",
+        "CLAIM": "CLAIM",
+        "CUSTOMER": "CUSTOMER",
+        "NUMBER": "NUMBER",
+        "VENDOR": "VENDOR",
+        "AMOUNT": "AMOUNT",
+        "TYPE": "TYPE",
+        "STATUS": "STATUS",
+        "LAST NOTE": "LAST NOTE",
+        "INVOICE DATE": "INVOICE DATE"
+      },
+      "max_malformed_rows": 0,
+      "has_header": true,
+      "delimiter": ","
+    }
+  }
+}

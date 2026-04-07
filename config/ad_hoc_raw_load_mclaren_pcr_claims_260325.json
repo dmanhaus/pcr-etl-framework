@@ -1,0 +1,25 @@
+{
+  "PCR_CLAIMS_260325": {
+    "source_table": "raw.PCR_CLAIMS_260325",
+    "staging_table": "stg.PCR_CLAIMS_260325",
+    "target_table": "zen.PCR_CLAIMS_260325",
+    "preload_profile": {
+      "source_file": "C:\\PCR\\repos\\pcr-etl-framework\\tmp\\mclaren_pcr_claims_260325_detail.csv",
+      "column_mappings": {
+        "FILES": "FILES",
+        "#": "ROW_NUMBER",
+        "SUBMITTED": "SUBMITTED",
+        "VENDOR #": "VENDOR_ID",
+        "VENDOR NAME": "VENDOR_NAME",
+        "PO#": "PO_NUMBER",
+        "TOTAL": "TOTAL",
+        "CLAIM TYPE": "CLAIM_TYPE",
+        "METHOD": "METHOD",
+        "STATUS": "STATUS"
+      },
+      "max_malformed_rows": 0,
+      "has_header": true,
+      "delimiter": ","
+    }
+  }
+}

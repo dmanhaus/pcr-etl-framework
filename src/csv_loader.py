@@ -24,6 +24,7 @@ from src.project_paths import PROJECT_ROOT
 
 logger = get_logger()
 ensure_max_csv_field_size()
+ENCODING_CANDIDATES = ["utf-8-sig", "utf-8", "cp1252", "latin-1"]
 RAW_METADATA_COLUMNS = ["LoadDate", "SFileName"]
 BCP_FIELD_TERMINATOR = "\x1f"
 BCP_BATCH_SIZE = 50000
@@ -281,6 +282,55 @@ def _build_target_column_sql_types(
     return column_sql_types
 
 
+def _build_candidate_encodings(preferred_encoding: str) -> list[str]:
+    candidates = [preferred_encoding, "cp1252", "latin-1", "utf-8-sig", "utf-8"]
+    unique_candidates: list[str] = []
+    for candidate in candidates:
+        if candidate not in unique_candidates:
+            unique_candidates.append(candidate)
+    return unique_candidates
+
+
+def _detect_encoding(source_file: Path, sample_bytes: int = 16384) -> str:
+    raw_sample = source_file.read_bytes()[:sample_bytes]
+    if raw_sample.startswith(b"\xef\xbb\xbf"):
+        return "utf-8-sig"
+
+    for encoding in ENCODING_CANDIDATES:
+        try:
+            raw_sample.decode(encoding)
+            return encoding
+        except UnicodeDecodeError:
+            continue
+
+    return "latin-1"
+
+
+def _run_with_csv_reader_fallback(
+    source_file: Path,
+    delimiter: str,
+    processor,
+) -> tuple[object, str]:
+    candidate_encodings = _build_candidate_encodings(_detect_encoding(source_file))
+    last_error: UnicodeDecodeError | None = None
+
+    for encoding in candidate_encodings:
+        try:
+            with open(source_file, newline="", encoding=encoding) as source:
+                reader = csv.reader(source, delimiter=delimiter)
+                return processor(reader), encoding
+        except UnicodeDecodeError as exc:
+            last_error = exc
+            continue
+
+    if last_error is not None:
+        raise ValueError(
+            f"Raw load failed: unable to decode {source_file} with supported encodings."
+        ) from last_error
+
+    raise ValueError(f"Raw load failed: unable to read {source_file}.")
+
+
 def _load_chunk_with_bcp(
     cursor,
     table_name: str,
@@ -300,9 +350,7 @@ def _load_chunk_with_bcp(
     if not has_header:
         raise ValueError("Raw load failed: CSV loading requires has_header=True.")
 
-    with open(input_file, newline="", encoding="utf-8-sig") as f:
-        reader = csv.reader(f, delimiter=delimiter)
-
+    def _process_reader(reader) -> tuple[int, int, int, int, Path]:
         try:
             header = trim_trailing_blank_header_columns(next(reader))
         except StopIteration as e:
@@ -354,6 +402,21 @@ def _load_chunk_with_bcp(
                     row_count += 1
             finally:
                 bulk_file.flush()
+
+        return row_count, malformed_row_count, repaired_row_count, max_field_length, bulk_file_path
+
+    (
+        row_count,
+        malformed_row_count,
+        repaired_row_count,
+        max_field_length,
+        bulk_file_path,
+    ), source_encoding = _run_with_csv_reader_fallback(
+        source_file=input_file,
+        delimiter=delimiter,
+        processor=_process_reader,
+    )
+    logger.info(f"{prefix}Reading {input_file.name} using encoding {source_encoding}")
 
     if row_count == 0:
         os.remove(bulk_file_path)
@@ -511,12 +574,6 @@ def _run_bcp_load(table_name: str, bulk_file_path: Path, prefix: str) -> dict[st
     database = settings["database"] or ""
     username = settings["username"] or ""
     password = settings["password"] or ""
-
-    if bcp_server != server:
-        logger.info(
-            f"{prefix}Using explicit TCP server '{bcp_server}' for bcp because '{server}' "
-            "can resolve to an incompatible local protocol on this machine"
-        )
 
     command = [
         bcp_executable,
@@ -904,13 +961,13 @@ def _prepare_input_files(
     chunk_paths = []
     malformed_row_count = 0
 
-    with open(source_file, newline="", encoding="utf-8-sig") as source:
-        reader = csv.reader(source, delimiter=delimiter)
+    def _process_reader(reader) -> None:
+        nonlocal malformed_row_count
 
         try:
             header = next(reader)
         except StopIteration:
-            return [source_file], None
+            return
 
         chunk_index = 1
         chunk_path, chunk_handle, writer = _open_chunk_file(
@@ -919,33 +976,41 @@ def _prepare_input_files(
         chunk_paths.append(chunk_path)
         rows_in_chunk = 0
         expected_column_count = len(header)
-        for row_number, repaired_row, _ in iter_repaired_csv_rows(
-            reader, expected_column_count, row_repair_strategy
-        ):
-            if repaired_row is None:
-                malformed_row_count += 1
-                if malformed_row_count > max_malformed_rows:
-                    raise ValueError(
-                        f"Raw load failed: malformed row count {malformed_row_count} exceeds "
-                        f"allowed threshold {max_malformed_rows} in {source_file}"
-                    )
-                continue
+        try:
+            for row_number, repaired_row, _ in iter_repaired_csv_rows(
+                reader, expected_column_count, row_repair_strategy
+            ):
+                if repaired_row is None:
+                    malformed_row_count += 1
+                    if malformed_row_count > max_malformed_rows:
+                        raise ValueError(
+                            f"Raw load failed: malformed row count {malformed_row_count} exceeds "
+                            f"allowed threshold {max_malformed_rows} in {source_file}"
+                        )
+                    continue
 
-            writer.writerow(repaired_row)
-            rows_in_chunk += 1
+                writer.writerow(repaired_row)
+                rows_in_chunk += 1
 
-            if rows_in_chunk % 1000 == 0:
-                chunk_handle.flush()
-                if chunk_path.stat().st_size >= target_chunk_bytes:
-                    chunk_handle.close()
-                    chunk_index += 1
-                    chunk_path, chunk_handle, writer = _open_chunk_file(
-                        chunk_dir, source_file.stem, chunk_index, delimiter, header
-                    )
-                    chunk_paths.append(chunk_path)
-                    rows_in_chunk = 0
+                if rows_in_chunk % 1000 == 0:
+                    chunk_handle.flush()
+                    if chunk_path.stat().st_size >= target_chunk_bytes:
+                        chunk_handle.close()
+                        chunk_index += 1
+                        chunk_path, chunk_handle, writer = _open_chunk_file(
+                            chunk_dir, source_file.stem, chunk_index, delimiter, header
+                        )
+                        chunk_paths.append(chunk_path)
+                        rows_in_chunk = 0
+        finally:
+            chunk_handle.close()
 
-        chunk_handle.close()
+    _, source_encoding = _run_with_csv_reader_fallback(
+        source_file=source_file,
+        delimiter=delimiter,
+        processor=_process_reader,
+    )
+    logger.info(f"{prefix}Reading {source_file.name} using encoding {source_encoding} for chunking")
 
     logger.info(
         f"{prefix}Split {source_file.name} into {len(chunk_paths)} chunk file(s) "

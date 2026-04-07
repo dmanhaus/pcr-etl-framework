@@ -1,0 +1,23 @@
+{
+  "MCLAREN_FACILITY_CROSSWALK": {
+    "source_table": "raw.MCLAREN_FACILITY_CROSSWALK",
+    "staging_table": "stg.MCLAREN_FACILITY_CROSSWALK",
+    "target_table": "zen.MCLAREN_FACILITY_CROSSWALK",
+    "preload_profile": {
+      "source_file": "D:\\RawData\\McLaren\\McLaren_Facility_Crosswalk.csv",
+      "column_mappings": {
+        "Status": "Status",
+        "Code": "Code",
+        "Descr": "Descr",
+        "Address 1": "Address 1",
+        "City": "City",
+        "State": "State",
+        "Postal": "Postal",
+        "Fed EIN": "Fed EIN"
+      },
+      "max_malformed_rows": 0,
+      "has_header": true,
+      "delimiter": ","
+    }
+  }
+}

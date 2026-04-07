@@ -1,0 +1,51 @@
+{
+  "UOM_2025_COUNTS_JV_140_082825": {
+    "source_table": "raw.UOM_2025_COUNTS_JV_140_082825",
+    "staging_table": "stg.UOM_2025_COUNTS_JV_140_082825",
+    "target_table": "zen.UOM_2025_COUNTS_JV_140_082825",
+    "preload_profile": {
+      "source_file": "D:\\RawData\\UofM_Sparrow\\140_UOM_2025_COUNTS_jv_082825_PIPE.txt",
+      "column_mappings": {
+        "VENDORNAME": "VENDORNAME",
+        "INVOICE": "INVOICE",
+        "INVOICE_DT": "INVOICE_DT",
+        "PO_NUMBER": "PO_NUMBER",
+        "ABSAMOUNT": "ABSAMOUNT",
+        "PCRTAG": "PCRTAG",
+        "PCRCOMMENT": "PCRCOMMENT",
+        "BASE_INV_A": "BASE_INV_A",
+        "CHECK_DATE": "CHECK_DATE",
+        "TRANS_IDEN": "TRANS_IDEN",
+        "TRANS_NBR": "TRANS_NBR",
+        "PAYMENT_TY": "PAYMENT_TY",
+        "TRAN_PMT_A": "TRAN_PMT_A",
+        "BASE_DISC_": "BASE_DISC_",
+        "DISCOUNT_R": "DISCOUNT_R",
+        "VENDOR": "VENDOR",
+        "VOUCHER_NB": "VOUCHER_NB",
+        "INVOICE_TY": "INVOICE_TY",
+        "CANCEL_SEQ": "CANCEL_SEQ",
+        "TERMS_CD": "TERMS_CD",
+        "TRAN_TOT_T": "TRAN_TOT_T",
+        "DESCRIPTIO": "DESCRIPTIO",
+        "VOID_DATE": "VOID_DATE",
+        "PTOTAL": "PTOTAL",
+        "INV_NOLEAD": "INV_NOLEAD",
+        "INVNOCHAR": "INVNOCHAR",
+        "PAYMENTCOU": "PAYMENTCOU",
+        "DGCOUNT": "DGCOUNT",
+        "NGCOUNT": "NGCOUNT",
+        "NDCOUNT": "NDCOUNT",
+        "GOCOUNT": "GOCOUNT",
+        "PAID_DAYS": "PAID_DAYS",
+        "COMPANY": "COMPANY",
+        "COMPANY_NA": "COMPANY_NA",
+        "REVERSE_TR": "REVERSE_TR"
+      },
+      "row_repair_strategy": "uom_counts_invoice_gap_drop",
+      "max_malformed_rows": 0,
+      "has_header": true,
+      "delimiter": "|"
+    }
+  }
+}

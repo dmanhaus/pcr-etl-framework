@@ -1,0 +1,44 @@
+{
+  "MHC_2025_PRICING_NOT_CARDINAL_131": {
+    "source_table": "raw.MHC_2025_PRICING_NOT_CARDINAL_131",
+    "staging_table": "stg.MHC_2025_PRICING_NOT_CARDINAL_131",
+    "target_table": "zen.MHC_2025_PRICING_NOT_CARDINAL_131",
+    "preload_profile": {
+      "source_file": "D:\\RawData\\McLaren\\131_MHC_2025_PRICING_NOT_CARDINAL_PIPE.txt",
+      "column_mappings": {
+        "COMPANY": "COMPANY",
+        "VENDOR_NUM": "VENDOR_NUM",
+        "VENDORNAME": "VENDORNAME",
+        "VOUCHER_ID": "VOUCHER_ID",
+        "LINE_NBR": "LINE_NBR",
+        "INVOICE": "INVOICE",
+        "PURCHASEOR": "PURCHASEOR",
+        "INV_ITEM_I": "INV_ITEM_I",
+        "MFG_ITM_ID": "MFG_ITM_ID",
+        "CATEGORY_I": "CATEGORY_I",
+        "DESCRIPTIO": "DESCRIPTIO",
+        "PCR_TAG": "PCR_TAG",
+        "PCR_NOTES": "PCR_NOTES",
+        "UOM": "UOM",
+        "UNIT_PRICE": "UNIT_PRICE",
+        "QUANTITY": "QUANTITY",
+        "RATIO": "RATIO",
+        "VOUCHERDAT": "VOUCHERDAT",
+        "CLOSEDATE": "CLOSEDATE",
+        "MINCOST": "MINCOST",
+        "MAXCOST": "MAXCOST",
+        "TRANSACTIO": "TRANSACTIO",
+        "TOTALQTY": "TOTALQTY",
+        "TOTALSPEND": "TOTALSPEND",
+        "FIRSTDATE": "FIRSTDATE",
+        "LASTDATE": "LASTDATE",
+        "LOWCOSTDAT": "LOWCOSTDAT",
+        "HIGHCOSTDA": "HIGHCOSTDA"
+      },
+      "row_repair_strategy": "pricing_not_cardinal_description_stitch",
+      "max_malformed_rows": 0,
+      "has_header": true,
+      "delimiter": "|"
+    }
+  }
+}

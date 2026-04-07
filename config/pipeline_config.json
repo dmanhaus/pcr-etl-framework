@@ -3,7 +3,7 @@
     "source_table": "raw.Apcompany",
     "target_table": "zen.Apcompany",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\apcompany.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\apcompany.csv",
       "column_mappings": {
         "COMPANY": "COMPANY",
         "NAME": "NAME",
@@ -77,7 +77,7 @@
     "source_table": "raw.Povendor",
     "target_table": "zen.Povendor",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\povendor.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\povendor.csv",
       "column_mappings": {
         "VENDOR-GROUP": "VENDOR-GROUP",
         "VENDOR": "VENDOR",
@@ -201,7 +201,7 @@
     "source_table": "raw.Apvenclass",
     "target_table": "zen.Apvenclass",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\apvenclass.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\apvenclass.csv",
       "column_mappings": {
         "VENDOR-GROUP": "VENDOR-GROUP",
         "VEN-CLASS": "VEN-CLASS",
@@ -254,7 +254,7 @@
     "source_table": "raw.Apvenloc",
     "target_table": "zen.Apvenloc",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\apvenloc.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\apvenloc.csv",
       "column_mappings": {
         "VENDOR-GROUP": "VENDOR-GROUP",
         "VENDOR": "VENDOR",
@@ -389,7 +389,7 @@
     "source_table": "raw.Apvenmast",
     "target_table": "zen.Apvenmast",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\apvenmast.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\apvenmast.csv",
       "column_mappings": {
         "VENDOR-GROUP": "VENDOR-GROUP",
         "VENDOR": "VENDOR",
@@ -586,7 +586,7 @@
     "source_table": "raw.Poreturnhd",
     "target_table": "zen.Poreturnhd",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\poreturnhd.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\poreturnhd.csv",
       "column_mappings": {
         "COMPANY": "COMPANY",
         "RETURN-NUMBER": "RETURN-NUMBER",
@@ -695,7 +695,7 @@
     "source_table": "raw.Povagrmthd",
     "target_table": "zen.Povagrmthd",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\povagrmthd.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\povagrmthd.csv",
       "column_mappings": {
         "PROCURE-GROUP": "PROCURE-GROUP",
         "VEN-AGRMT-REF": "VEN-AGRMT-REF",
@@ -826,7 +826,7 @@
     "source_table": "raw.Pomessage",
     "target_table": "zen.Pomessage",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\pomessage.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\pomessage.csv",
       "column_mappings": {
         "COMPANY": "COMPANY",
         "BUYER-CODE": "BUYER-CODE",
@@ -881,7 +881,7 @@
     "source_table": "raw.Poreturnln",
     "target_table": "zen.Poreturnln",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\poreturnln.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\poreturnln.csv",
       "column_mappings": {
         "COMPANY": "COMPANY",
         "RETURN_NUMBER": "RETURN_NUMBER",
@@ -1046,7 +1046,7 @@
     "source_table": "raw.Poitemven",
     "target_table": "zen.Poitemven",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\poitemven.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\poitemven.csv",
       "column_mappings": {
         "PROCURE-GROUP": "PROCURE-GROUP",
         "ITEM": "ITEM",
@@ -1087,7 +1087,7 @@
     "source_table": "raw.Itemmast",
     "target_table": "zen.Itemmast",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\itemmast.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\itemmast.csv",
       "column_mappings": {
         "ITEM-GROUP": "ITEM-GROUP",
         "ITEM": "ITEM",
@@ -1295,7 +1295,7 @@
     "source_table": "raw.Itemloc",
     "target_table": "zen.Itemloc",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\itemloc.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\itemloc.csv",
       "column_mappings": {
         "COMPANY": "COMPANY",
         "LOCATION": "LOCATION",
@@ -1427,7 +1427,7 @@
     "source_table": "raw.Cbcheck",
     "target_table": "zen.Cbcheck",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\cbcheck.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\cbcheck.csv",
       "column_mappings": {
         "CASH-CODE": "CASH-CODE",
         "BANK-INST-CODE": "BANK-INST-CODE",
@@ -1489,7 +1489,7 @@
     "source_table": "raw.Apvenaddr",
     "target_table": "zen.Apvenaddr",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\apvenaddr.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\apvenaddr.csv",
       "column_mappings": {
         "VENDOR-GROUP": "VENDOR-GROUP",
         "VENDOR": "VENDOR",
@@ -1537,7 +1537,7 @@
     "source_table": "raw.Poaocdtl",
     "target_table": "zen.Poaocdtl",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\poaocdtl.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\poaocdtl.csv",
       "column_mappings": {
         "PROCURE-GROUP": "PROCURE-GROUP",
         "COMPANY": "COMPANY",
@@ -1625,7 +1625,7 @@
     "source_table": "raw.Maaocdtl",
     "target_table": "zen.Maaocdtl",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\maaocdtl.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\maaocdtl.csv",
       "column_mappings": {
         "COMPANY": "COMPANY",
         "VENDOR": "VENDOR",
@@ -1723,7 +1723,7 @@
     "source_table": "raw.Povagrmtln",
     "target_table": "zen.Povagrmtln",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\povagrmtln.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\povagrmtln.csv",
       "column_mappings": {
         "PROCURE-GROUP": "PROCURE-GROUP",
         "VEN-AGRMT-REF": "VEN-AGRMT-REF",
@@ -1910,7 +1910,7 @@
     "source_table": "raw.Cbtrans",
     "target_table": "zen.Cbtrans",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\cbtrans.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\cbtrans.csv",
       "column_mappings": {
         "CASH-CODE": "CASH-CODE",
         "BANK-INST-CODE": "BANK-INST-CODE",
@@ -2002,7 +2002,7 @@
     "source_table": "raw.Poreceive",
     "target_table": "zen.Poreceive",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\poreceive.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\poreceive.csv",
       "column_mappings": {
         "COMPANY": "COMPANY",
         "REC-NUMBER": "REC-NUMBER",
@@ -2082,7 +2082,7 @@
     "source_table": "raw.Purchorder",
     "target_table": "zen.Purchorder",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\purchorder.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\purchorder.csv",
       "column_mappings": {
         "COMPANY": "COMPANY",
         "PO-NUMBER": "PO-NUMBER",
@@ -2285,7 +2285,7 @@
     "source_table": "raw.Apdistrib",
     "target_table": "zen.Apdistrib",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\apdistrib.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\apdistrib.csv",
       "column_mappings": {
         "COMPANY": "COMPANY",
         "API-OBJ-ID": "API-OBJ-ID",
@@ -2386,7 +2386,7 @@
     "source_table": "raw.Apinvoice",
     "target_table": "zen.Apinvoice",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\apinvoice.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\apinvoice.csv",
       "column_mappings": {
         "COMPANY": "COMPANY",
         "VENDOR": "VENDOR",
@@ -2591,7 +2591,7 @@
     "source_table": "raw.Appayment",
     "target_table": "zen.Appayment",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\appayment.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\appayment.csv",
       "column_mappings": {
         "COMPANY": "COMPANY",
         "VENDOR": "VENDOR",
@@ -2703,7 +2703,7 @@
     "source_table": "raw.Porecline",
     "target_table": "zen.Porecline",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\porecline.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\porecline.csv",
       "column_mappings": {
         "COMPANY": "COMPANY",
         "REC-NUMBER": "REC-NUMBER",
@@ -2816,7 +2816,7 @@
     "source_table": "raw.Mainvdtl",
     "target_table": "zen.Mainvdtl",
     "preload_profile": {
-      "source_file": "C:\\PCR\\data\\UofM_Sparrow_20250703\\mainvdtl.csv",
+      "source_file": "C:\\PCR\\data\\inbound\\UofM_Sparrow_20250703\\mainvdtl.csv",
       "column_mappings": {
         "COMPANY": "COMPANY",
         "VENDOR": "VENDOR",

@@ -278,14 +278,22 @@ def _build_initial_column_profile(ordinal_position: int) -> dict[str, int | bool
 
 def _update_profile_values(profile: dict[str, int | bool | str | None], value: str) -> None:
     normalized = value.strip()
-    current_minimum_value = profile["minimum_non_null_value"]
-    current_maximum_value = profile["maximum_non_null_value"]
+    current_minimum_value = _normalize_profile_value(profile["minimum_non_null_value"])
+    current_maximum_value = _normalize_profile_value(profile["maximum_non_null_value"])
 
     if current_minimum_value is None or normalized < current_minimum_value:
         profile["minimum_non_null_value"] = normalized
 
     if current_maximum_value is None or normalized > current_maximum_value:
         profile["maximum_non_null_value"] = normalized
+
+
+def _normalize_profile_value(value: int | bool | str | None) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value
+    return str(value)
 
 
 def _finalize_column_profile(

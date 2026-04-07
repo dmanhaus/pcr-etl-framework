@@ -152,12 +152,28 @@ def _get_latest_column_profiles(source_table: str) -> list[dict[str, str]]:
             {
                 "column_name": row[0],
                 "defined_sql_type": row[1],
-                "nullability": row[2],
+                "nullability": _normalize_profile_nullability(
+                    defined_sql_type=row[1],
+                    profile_nullability=row[2],
+                ),
             }
             for row in cursor.fetchall()
         ]
     finally:
         conn.close()
+
+
+def _normalize_profile_nullability(
+    defined_sql_type: str,
+    profile_nullability: str,
+) -> str:
+    # Date-like fields are loaded with TRY_CAST, so invalid source tokens can
+    # legitimately become NULL during raw -> stg conversion even when the
+    # profile log recorded the source text column as non-blank.
+    if _is_date_like_type(defined_sql_type.upper()):
+        return "NULL"
+
+    return profile_nullability
 
 
 def _merge_profile_rows_with_raw_metadata(

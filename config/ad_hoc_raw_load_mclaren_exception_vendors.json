@@ -1,0 +1,19 @@
+{
+  "EXCEPTION_VENDORS": {
+    "source_table": "raw.EXCEPTION_VENDORS",
+    "staging_table": "stg.EXCEPTION_VENDORS",
+    "target_table": "zen.EXCEPTION_VENDORS",
+    "preload_profile": {
+      "source_file": "D:\\RawData\\McLaren\\Exception_Vendors.csv",
+      "column_mappings": {
+        "VENDORID": "VENDORID",
+        "VENDORNAME": "VENDORNAME",
+        "Vol": "VOL",
+        "Cnt": "CNT"
+      },
+      "max_malformed_rows": 0,
+      "has_header": true,
+      "delimiter": ","
+    }
+  }
+}
