@@ -1,0 +1,51 @@
+{
+  "MCLAREN_CLAIMS": {
+    "source_table": "raw.MCLAREN_CLAIMS",
+    "staging_table": "stg.MCLAREN_CLAIMS",
+    "target_table": "zen.MCLAREN_CLAIMS",
+    "preload_profile": {
+      "source_file": "D:\\RawData\\Claims\\mclaren_claims.csv",
+      "column_mappings": {
+        "active": "active",
+        "cusomter_name": "cusomter_name",
+        "job_name": "job_name",
+        "job_start_date": "job_start_date",
+        "job_end_date": "job_end_date",
+        "staff_name": "staff_name",
+        "claim_number": "claim_number",
+        "claim_status": "claim_status",
+        "claim_add_date": "claim_add_date",
+        "claim_submit_date": "claim_submit_date",
+        "vendor_number": "vendor_number",
+        "vendor_name": "vendor_name",
+        "facility_id": "facility_id",
+        "facility_code": "facility_code",
+        "facility_name": "facility_name",
+        "claim_type": "claim_type",
+        "claim_description": "claim_description",
+        "claim_amount": "claim_amount",
+        "claim_order": "claim_order",
+        "claim_invoice": "claim_invoice",
+        "claim_invoice_date": "claim_invoice_date",
+        "claim_check_number": "claim_check_number",
+        "claim_check_date": "claim_check_date",
+        "reimbursement_type": "reimbursement_type",
+        "credit_memo_number": "credit_memo_number",
+        "invoice_number": "invoice_number",
+        "selected": "selected",
+        "rate": "rate",
+        "approved_contact_id": "approved_contact_id",
+        "approved_date": "approved_date",
+        "invoice_staff_id": "invoice_staff_id",
+        "invoice_date": "invoice_date"
+      },
+      "column_sql_types": {
+        "claim_description": "VARCHAR(MAX)"
+      },
+      "row_repair_strategy": "claims_free_text_merge",
+      "max_malformed_rows": 0,
+      "has_header": true,
+      "delimiter": ","
+    }
+  }
+}
