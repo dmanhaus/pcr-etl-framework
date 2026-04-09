@@ -302,7 +302,7 @@ def _finalize_column_profile(
     blank_row_count = int(profile["blank_row_count"] or 0)
     non_null_row_count = int(profile["non_null_row_count"] or 0)
     max_string_length = profile["max_string_length"]
-    
+
     nullable = blank_row_count > 0
     nullability = "NULL" if nullable else "NOT NULL"
     defined_sql_type = "VARCHAR(4000)"

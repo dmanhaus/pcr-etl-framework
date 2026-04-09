@@ -17,6 +17,7 @@ CREATE TABLE audit.ColumnProfileLog (
     NonNullRowCount INT NOT NULL,
     NullableFlag BIT NOT NULL,
     Nullability VARCHAR(10) NOT NULL,
+    RecommendedSqlType VARCHAR(100) NULL,
     DefinedSqlType VARCHAR(100) NOT NULL,
     MinMaxValueTypeMismatchFlag BIT NOT NULL
         CONSTRAINT DF_ColumnProfileLog_MinMaxValueTypeMismatchFlag DEFAULT (0),

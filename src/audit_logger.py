@@ -104,6 +104,7 @@ def _ensure_column_profile_log_exists(cursor) -> None:
                 NonNullRowCount INT NOT NULL,
                 NullableFlag BIT NOT NULL,
                 Nullability VARCHAR(10) NOT NULL,
+                RecommendedSqlType VARCHAR(100) NULL,
                 DefinedSqlType VARCHAR(100) NOT NULL,
                 MinMaxValueTypeMismatchFlag BIT NOT NULL
                     CONSTRAINT DF_ColumnProfileLog_MinMaxValueTypeMismatchFlag DEFAULT (0),
@@ -134,6 +135,12 @@ def _ensure_column_profile_log_exists(cursor) -> None:
         BEGIN
             ALTER TABLE audit.ColumnProfileLog
             ADD OrdinalPosition INT NULL;
+        END
+
+        IF COL_LENGTH('audit.ColumnProfileLog', 'RecommendedSqlType') IS NULL
+        BEGIN
+            ALTER TABLE audit.ColumnProfileLog
+            ADD RecommendedSqlType VARCHAR(100) NULL;
         END
 
         IF COL_LENGTH('audit.ColumnProfileLog', 'MinMaxValueTypeMismatchFlag') IS NULL
@@ -413,6 +420,10 @@ def insert_column_profile_rows(
         for column_name, profile in column_length_profile.items():
             minimum_non_null_value = _truncate_text(_safe_profile_text(profile["minimum_non_null_value"]))
             maximum_non_null_value = _truncate_text(_safe_profile_text(profile["maximum_non_null_value"]))
+            min_max_mismatch_flag = _compute_min_max_value_type_mismatch_flag(
+                minimum_non_null_value,
+                maximum_non_null_value,
+            )
             rows.append(
                 (
                     run_id,
@@ -430,11 +441,15 @@ def insert_column_profile_rows(
                     profile["non_null_row_count"],
                     profile["nullable_flag"],
                     profile["nullability"],
-                    prior_defined_sql_types.get(column_name, profile["defined_sql_type"]),
-                    _compute_min_max_value_type_mismatch_flag(
-                        minimum_non_null_value,
-                        maximum_non_null_value,
+                    _recommend_sql_type(
+                        column_name=column_name,
+                        minimum_non_null_value=minimum_non_null_value,
+                        maximum_non_null_value=maximum_non_null_value,
+                        max_string_length=profile["max_string_length"],
+                        min_max_mismatch_flag=min_max_mismatch_flag,
                     ),
+                    prior_defined_sql_types.get(column_name, profile["defined_sql_type"]),
+                    min_max_mismatch_flag,
                     captured_at,
                 )
             )
@@ -461,11 +476,12 @@ def insert_column_profile_rows(
                     NonNullRowCount,
                     NullableFlag,
                     Nullability,
+                    RecommendedSqlType,
                     DefinedSqlType,
                     MinMaxValueTypeMismatchFlag,
                     CapturedAt
                 )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             rows,
         )
@@ -572,6 +588,120 @@ def _compute_min_max_value_type_mismatch_flag(
         return 0
 
     return 1 if minimum_value_type != maximum_value_type else 0
+
+
+DATE_NAME_TOKENS = {"DATE", "DT", "DOB", "BIRTHDATE"}
+AMOUNT_NAME_TOKENS = {"AMOUNT", "AMT", "TOTAL", "PRICE", "COST", "PAID", "PAYMENT", "BALANCE", "CHARGE"}
+RATE_NAME_TOKENS = {"RATE", "PERCENT", "PCT", "PERCENTAGE", "RATIO", "DISC"}
+QUANTITY_NAME_TOKENS = {"QTY", "QUANTITY", "COUNT", "COUNTS", "DAYS", "DAY", "HOURS", "HOUR", "UNITS", "UNIT", "SEQ", "LINE"}
+IDENTIFIER_NAME_TOKENS = {"ID", "CODE", "TYPE", "INVOICE", "VENDOR", "COMPANY", "PO", "ITEM", "LOCATION", "GROUP", "CLASS", "STATUS", "REF", "OBJ", "TAG", "NUMBER"}
+
+
+def _recommend_sql_type(
+    column_name: str,
+    minimum_non_null_value: str | None,
+    maximum_non_null_value: str | None,
+    max_string_length: int | None,
+    min_max_mismatch_flag: int,
+) -> str:
+    varchar_type = _varchar_type(max_string_length)
+    semantic_kind = _classify_column_semantics(column_name)
+    minimum_value_type = _infer_profile_value_type(minimum_non_null_value)
+    maximum_value_type = _infer_profile_value_type(maximum_non_null_value)
+
+    if semantic_kind == "identifier":
+        return varchar_type
+
+    if min_max_mismatch_flag == 1:
+        return varchar_type
+
+    if semantic_kind == "date":
+        return "DATE" if minimum_value_type == "date" and maximum_value_type == "date" else varchar_type
+
+    if semantic_kind == "amount":
+        return "MONEY" if minimum_value_type == "numeric" and maximum_value_type == "numeric" else varchar_type
+
+    if semantic_kind == "rate":
+        return (
+            "DECIMAL(17, 4)"
+            if _is_rate_like_numeric_value(minimum_non_null_value)
+            or _is_rate_like_numeric_value(maximum_non_null_value)
+            else varchar_type
+        )
+
+    if semantic_kind == "quantity":
+        return (
+            "INT"
+            if _is_integer_like_value(minimum_non_null_value) and _is_integer_like_value(maximum_non_null_value)
+            else varchar_type
+        )
+
+    if minimum_value_type == "date" and maximum_value_type == "date":
+        return "DATE"
+
+    return varchar_type
+
+
+def _classify_column_semantics(column_name: str) -> str:
+    tokens = _tokenize_column_name(column_name)
+
+    if tokens & DATE_NAME_TOKENS:
+        return "date"
+    if tokens & RATE_NAME_TOKENS:
+        return "rate"
+    if tokens & AMOUNT_NAME_TOKENS:
+        return "amount"
+    if tokens & QUANTITY_NAME_TOKENS:
+        return "quantity"
+    if tokens & IDENTIFIER_NAME_TOKENS:
+        return "identifier"
+
+    upper_name = column_name.upper()
+    if "DATE" in upper_name or upper_name.endswith("_DT") or upper_name.endswith("DT"):
+        return "date"
+    if "RATE" in upper_name or "PERCENT" in upper_name or upper_name.endswith("_R"):
+        return "rate"
+    if "AMOUNT" in upper_name or upper_name.endswith("_AMT") or "TOTAL" in upper_name:
+        return "amount"
+    if upper_name.endswith("_COUNT") or upper_name.endswith("COUNT") or upper_name.endswith("_QTY"):
+        return "quantity"
+
+    return "generic"
+
+
+def _tokenize_column_name(column_name: str) -> set[str]:
+    normalized = re.sub(r"[^A-Z0-9]+", "_", column_name.upper())
+    return {token for token in normalized.split("_") if token}
+
+
+def _is_integer_like_value(value: str | None) -> bool:
+    if value is None:
+        return False
+    normalized_value = value.strip().replace(",", "")
+    return bool(re.fullmatch(r"[+-]?\d+", normalized_value))
+
+
+def _is_rate_like_numeric_value(value: str | None) -> bool:
+    if value is None:
+        return False
+    normalized_value = value.strip().replace(",", "")
+    if not re.fullmatch(r"[+-]?(?:\d+\.?\d*|\.\d+)", normalized_value):
+        return False
+    if "." not in normalized_value:
+        return False
+    return len(normalized_value.split(".", maxsplit=1)[1]) > 2
+
+
+def _varchar_type(max_string_length: int | None) -> str:
+    if max_string_length is None:
+        return "VARCHAR(100)"
+    if max_string_length <= 100:
+        return "VARCHAR(100)"
+    if max_string_length <= 255:
+        return "VARCHAR(255)"
+    if max_string_length <= 1000:
+        return "VARCHAR(1000)"
+    return "VARCHAR(4000)"
 
 
 def _infer_profile_value_type(value: str | None) -> str | None:

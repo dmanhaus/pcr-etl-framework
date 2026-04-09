@@ -19,3 +19,11 @@ This means the orchestration code is generic, but the current pipeline definitio
 - Keep client-specific deployment concerns separate from ERP-model concerns where possible.
 
 See [docs/lawson_infor_model.md](/c:/PCR/repos/pcr-etl-framework/docs/lawson_infor_model.md) for the current model boundary and design intent.
+
+## Operating Doctrine
+
+- Datatype recommendation is a `CITL` workflow: machine recommends, human approves.
+- Business context outranks physical datatype appearance.
+- `RecommendedSqlType` is advisory; `DefinedSqlType` is authoritative.
+
+See [docs/data_typing_doctrine.md](/c:/PCR/repos/pcr-etl-framework/docs/data_typing_doctrine.md) for the standing datatype doctrine.
