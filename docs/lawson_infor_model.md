@@ -1,20 +1,20 @@
-# Lawson/INFOR Model
+# INFOR Model
 
 This document defines the current ERP-specific model boundary in this repository.
 
 ## Purpose
 
-The current pipeline family should be treated as the `Lawson/INFOR` source model.
+The current pipeline family should be treated as the `INFOR` source model.
 
 That means:
 
 - the orchestration framework is reusable
 - the current pipeline definitions are not ERP-agnostic
-- the current `raw`, `stg`, and `zen` entity set reflects Lawson/INFOR export structure and naming
+- the current `raw`, `stg`, and `zen` entity set reflects INFOR export structure and naming
 
 ## Current Scope
 
-The active Lawson/INFOR model includes table families such as:
+The active INFOR model includes table families such as:
 
 - `Apcompany`
 - `Apvenmast`
@@ -51,14 +51,15 @@ The following parts of the repo are intended to remain ERP-neutral:
 - raw CSV loading and profiling in `src/csv_loader.py` and `src/preload_profiler.py`
 - file-driven SQL execution in `src/sql_runner.py`
 
-## What Is Lawson/INFOR-Specific Today
+## What Is INFOR-Specific Today
 
-The following assets currently describe the Lawson/INFOR model:
+The following assets currently describe the INFOR model:
 
 - `config/pipeline_config.json`
 - `config/zen_dupout_keys.json`
-- Lawson/INFOR-oriented `sql` transformation scripts and analysis helpers
-- file paths and sample inputs tied to `UofM_Sparrow` Lawson/INFOR exports
+- `config/infor_duplicate_key_catalog.json`
+- INFOR-oriented `sql` transformation scripts and analysis helpers
+- file paths and sample inputs tied to `UofM_Sparrow` INFOR exports
 
 ## Recommended Next Step
 
@@ -66,6 +67,6 @@ When onboarding another ERP:
 
 - keep the framework and audit behavior the same
 - create a separate ERP-specific pipeline config and SQL mapping set
-- avoid forcing the new ERP into the Lawson/INFOR entity names unless the source is truly equivalent
+- avoid forcing the new ERP into the INFOR entity names unless the source is truly equivalent
 
-If cross-ERP reporting becomes a goal later, add a canonical business model above ERP-specific `zen` outputs rather than treating the Lawson/INFOR model as universal.
+If cross-ERP reporting becomes a goal later, add a canonical business model above ERP-specific `zen` outputs rather than treating the INFOR model as universal.

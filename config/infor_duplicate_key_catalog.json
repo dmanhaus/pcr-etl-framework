@@ -1,0 +1,394 @@
+{
+  "_meta": {
+    "erp_family": "INFOR",
+    "winner_rule": "MAX(AutoId)",
+    "binary_collation_key_columns": {
+      "INVOICE": "Latin1_General_100_BIN2"
+    },
+    "notes": [
+      "This catalog captures reusable candidate business keys for INFOR file families.",
+      "Keys are intended for Chris-in-the-loop review before any delete phase is automated.",
+      "Use binary collation for INVOICE comparisons when present."
+    ]
+  },
+  "Apcompany": {
+    "candidate_key_columns": [
+      "COMPANY",
+      "DEFAULT-REF",
+      "VENDOR-GROUP"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high",
+    "notes": "No duplicates observed in Covenant dbo validation pass."
+  },
+  "Apdistrib": {
+    "candidate_key_columns": [
+      "COMPANY",
+      "API-OBJ-ID",
+      "VENDOR",
+      "INVOICE",
+      "SUFFIX",
+      "DIST-SEQ-NBR"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high",
+    "notes": "Use binary collation for INVOICE."
+  },
+  "Apinvoice": {
+    "candidate_key_columns": [
+      "COMPANY",
+      "VENDOR",
+      "PAY-VENDOR",
+      "INVOICE",
+      "SUFFIX",
+      "OBJ-ID"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high",
+    "notes": "Use binary collation for INVOICE."
+  },
+  "Appayment": {
+    "candidate_key_columns": [
+      "COMPANY",
+      "VENDOR",
+      "INVOICE",
+      "SUFFIX",
+      "PAY-VENDOR",
+      "TRANS-NBR",
+      "CHK-SUFFIX",
+      "BANK-INST-CODE",
+      "CHECK-DATE"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "medium",
+    "notes": "Schema-adjusted from existing zen key assumptions for Covenant dbo. Use binary collation for INVOICE."
+  },
+  "Apvenaddr": {
+    "candidate_key_columns": [
+      "VENDOR-GROUP",
+      "VENDOR",
+      "LOCATION-CODE",
+      "EFFECTIVE-DATE",
+      "ADDR1",
+      "ADDR2",
+      "ADDR3",
+      "CITY-ADDR5",
+      "STATE-PROV",
+      "POSTAL-CODE",
+      "COUNTRY-CODE"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high"
+  },
+  "Apvenclass": {
+    "candidate_key_columns": [
+      "VENDOR-GROUP",
+      "VEN-CLASS",
+      "DESCRIPTION",
+      "RULE-GROUP",
+      "TAX-CODE",
+      "DIST-CODE",
+      "CASH-CODE",
+      "INCOME-CODE",
+      "CURRENCY-CODE",
+      "ZERO-PMT-CODE"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high"
+  },
+  "Apvenloc": {
+    "candidate_key_columns": [
+      "VENDOR-GROUP",
+      "VENDOR",
+      "LOCATION-CODE",
+      "VENDOR-VNAME",
+      "VENDOR-CONTCT",
+      "INVOICE-GROUP",
+      "TAX-CODE",
+      "TERM-CODE",
+      "CASH-CODE",
+      "BANK-CODE",
+      "REMIT-TO-CODE"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high",
+    "delete_phase": "CITL_REQUIRED"
+  },
+  "Apvenmast": {
+    "candidate_key_columns": [
+      "VENDOR-GROUP",
+      "VENDOR",
+      "VEN-CLASS",
+      "PAY-VENDOR",
+      "VENDOR-STATUS",
+      "INVOICE-GROUP",
+      "REMIT-TO-CODE"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high"
+  },
+  "Cbcheck": {
+    "candidate_key_columns": [
+      "CASH-CODE",
+      "BANK-INST-CODE",
+      "TRANS-NBR",
+      "COMPANY",
+      "PAID-VENDOR",
+      "PAY-GROUP",
+      "REMIT-TO-CODE",
+      "CHECK-DATE"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high"
+  },
+  "Cbtrans": {
+    "candidate_key_columns": [
+      "CASH-CODE",
+      "BANK-INST-CODE",
+      "TRANS-NBR",
+      "SUFFIX",
+      "COMPANY",
+      "VENDOR",
+      "TRANS-IDENT",
+      "PAY-GROUP",
+      "ISSUE-DATE"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high"
+  },
+  "Itemloc": {
+    "candidate_key_columns": [
+      "COMPANY",
+      "LOCATION",
+      "ITEM",
+      "UOM",
+      "BUYER-CODE",
+      "MANUF-CODE",
+      "STORAGE-CODE"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high"
+  },
+  "Itemmast": {
+    "candidate_key_columns": [
+      "ITEM-GROUP",
+      "ITEM",
+      "MANUF-NBR"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high"
+  },
+  "Maaocdtl": {
+    "candidate_key_columns": [
+      "COMPANY",
+      "VENDOR",
+      "INVOICE",
+      "SUFFIX",
+      "SEQ-NBR",
+      "ITEM"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high",
+    "notes": "Use binary collation for INVOICE."
+  },
+  "Mainvdtl": {
+    "candidate_key_columns": [
+      "COMPANY",
+      "VENDOR",
+      "INVOICE",
+      "SUFFIX",
+      "PO-NUMBER",
+      "LINE-NBR",
+      "SEQ-NBR",
+      "ITEM"
+    ],
+    "observed_duplicate_groups": 1,
+    "observed_duplicate_rows": 1,
+    "confidence": "high",
+    "notes": "Only INFOR table in the Covenant validation pass with a live duplicate signal. Use binary collation for INVOICE."
+  },
+  "Poaocdtl": {
+    "candidate_key_columns": [
+      "COMPANY",
+      "PO-NUMBER",
+      "PO-RELEASE",
+      "LINE-NBR",
+      "VENDOR",
+      "MATCH-DTL-KEY"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high"
+  },
+  "Poitemven": {
+    "candidate_key_columns": [
+      "PROCURE-GROUP",
+      "ITEM",
+      "VENDOR",
+      "VEN-ITEM",
+      "VBUY-UOM",
+      "MANUF-CODE",
+      "MANUF-NBR",
+      "DEFAULT-FLG"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high"
+  },
+  "Poline": {
+    "candidate_key_columns": [
+      "COMPANY",
+      "PO-NUMBER",
+      "PO-RELEASE",
+      "LINE-NBR",
+      "ITEM",
+      "VENDOR",
+      "MATCH-DTL-KEY"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "medium",
+    "notes": "Working candidate key from Covenant validation. No previous zen key file entry existed."
+  },
+  "Pomessage": {
+    "candidate_key_columns": [
+      "COMPANY",
+      "MSG-SEQ",
+      "MSG-DATE",
+      "MSG-TIME",
+      "VENDOR",
+      "LOCATION",
+      "INVOICE",
+      "SUFFIX",
+      "REC-NUMBER",
+      "PO-NUMBER",
+      "LINE-NBR"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high",
+    "notes": "Use binary collation for INVOICE."
+  },
+  "Poreceive": {
+    "candidate_key_columns": [
+      "COMPANY",
+      "REC-NUMBER",
+      "PO-NUMBER",
+      "PO-RELEASE",
+      "LOCATION",
+      "VENDOR",
+      "INVOICE"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high",
+    "notes": "Use binary collation for INVOICE."
+  },
+  "Porecline": {
+    "candidate_key_columns": [
+      "COMPANY",
+      "REC-NUMBER",
+      "LINE-NBR",
+      "PO-NUMBER",
+      "PO-RELEASE",
+      "PO-LINE-NBR",
+      "VENDOR",
+      "INVOICE",
+      "SUFFIX",
+      "ITEM"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high",
+    "notes": "Use binary collation for INVOICE."
+  },
+  "Poreturnhd": {
+    "candidate_key_columns": [
+      "COMPANY",
+      "RETURN-NUMBER",
+      "VENDOR",
+      "RMA-NUMBER",
+      "RET-PO-NUMBER",
+      "RET-PO-CODE"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high"
+  },
+  "Poreturnln": {
+    "candidate_key_columns": [
+      "COMPANY",
+      "RETURN-NUMBER",
+      "RET-LINE-NBR",
+      "ORIG-PO-NBR",
+      "ORIG-PO-REL",
+      "ORIG-PO-LN-NBR",
+      "REC-NUMBER",
+      "ITEM",
+      "MATCH-DTL-KEY"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "medium",
+    "notes": "Schema-adjusted from existing zen key assumptions for Covenant dbo."
+  },
+  "Povagmtln": {
+    "candidate_key_columns": [],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "low",
+    "status": "header_anomaly",
+    "notes": "Covenant dbo validation found a malformed one-column payload named 'File LSAPPS/POVAGMTLN.'. Hold for CITL before any duplicate automation."
+  },
+  "Povagrmthd": {
+    "candidate_key_columns": [
+      "PROCURE-GROUP",
+      "VEN-AGRMT-REF",
+      "VENDOR",
+      "PO-NUMBER",
+      "PO-CODE",
+      "REQ-COMPANY",
+      "REQ-LOCATION"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high"
+  },
+  "Povendor": {
+    "candidate_key_columns": [
+      "VENDOR-GROUP",
+      "VENDOR"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "medium",
+    "notes": "Conservative Covenant dbo candidate. Existing zen key file had a broader variant."
+  },
+  "Purchorder": {
+    "candidate_key_columns": [
+      "COMPANY",
+      "PO-NUMBER",
+      "PO-RELEASE",
+      "VENDOR",
+      "LOCATION",
+      "PO-CODE",
+      "PO-OBJ-ID"
+    ],
+    "observed_duplicate_groups": 0,
+    "observed_duplicate_rows": 0,
+    "confidence": "high"
+  }
+}

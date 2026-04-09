@@ -114,14 +114,20 @@ def build_staging_sql(pipeline_name: str, columns: list[str]) -> str:
 
 
 def build_zen_sql(pipeline_name: str, columns: list[str]) -> str:
+    column_definitions = ",\n".join(f"    [{column}] NVARCHAR(4000) NULL" for column in columns)
+    insert_columns = ", ".join(f"[{column}]" for column in columns)
     select_columns = ",\n".join(f"    [{column}]" for column in columns)
 
     return (
         f"IF OBJECT_ID('zen.{pipeline_name}', 'U') IS NOT NULL\n"
         f"    DROP TABLE zen.{pipeline_name};\n\n"
+        f"CREATE TABLE zen.{pipeline_name} (\n"
+        f"{column_definitions},\n"
+        f"    [AutoId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY\n"
+        f");\n\n"
+        f"INSERT INTO zen.{pipeline_name} ({insert_columns})\n"
         f"SELECT\n"
         f"{select_columns}\n"
-        f"INTO zen.{pipeline_name}\n"
         f"FROM stg.{pipeline_name};"
     )
 

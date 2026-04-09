@@ -44,8 +44,8 @@ def append_staging_to_zen(
             IF OBJECT_ID('{schema_name}.{object_name}', 'U') IS NULL
             BEGIN
                 CREATE TABLE {schema_name}.{object_name} (
-                    [AutoId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
-{column_definitions}
+{column_definitions},
+                    [AutoId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY
                 );
             END
 
@@ -204,6 +204,25 @@ def _ensure_zen_autoid_identity(
     object_name: str,
     zen_table: str,
 ) -> None:
+    cursor.execute(
+        """
+        SELECT COLUMN_NAME
+        FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = ?
+          AND TABLE_NAME = ?
+        ORDER BY ORDINAL_POSITION DESC
+        """,
+        schema_name,
+        object_name,
+    )
+    row = cursor.fetchone()
+    rightmost_column = str(row[0]) if row and row[0] is not None else ""
+    if rightmost_column != "AutoId":
+        raise RuntimeError(
+            f"Zen load failed for {zen_table}: existing [AutoId] column is not the rightmost column. "
+            "Drop and recreate the zen table before reloading."
+        )
+
     cursor.execute(
         """
         SELECT COLUMNPROPERTY(
