@@ -14,6 +14,7 @@ from tempfile import NamedTemporaryFile
 from src.audit_logger import insert_load_execution_log
 from src.csv_row_repair import iter_repaired_csv_rows
 from src.csv_utils import (
+    build_canonical_column_names,
     ensure_max_csv_field_size,
     trim_trailing_blank_header_columns,
     trim_trailing_blank_row_values,
@@ -117,6 +118,7 @@ def load_csv_to_table(
     chunk_size_mb = profile_config.get("chunk_size_mb")
     row_repair_strategy = profile_config.get("row_repair_strategy")
     max_malformed_rows = profile_config.get("max_malformed_rows", 0)
+    canonicalize_headers = bool(profile_config.get("canonicalize_headers", False))
 
     for source_file in source_files:
         if not source_file.exists():
@@ -208,6 +210,7 @@ def load_csv_to_table(
                 has_header=has_header,
                 row_repair_strategy=row_repair_strategy,
                 max_malformed_rows=max_malformed_rows,
+                canonicalize_headers=canonicalize_headers,
                 load_timestamp=load_timestamp,
                 source_file_string=str(source_file),
                 run_id=run_id,
@@ -341,6 +344,7 @@ def _load_chunk_with_bcp(
     has_header: bool,
     row_repair_strategy: str | None,
     max_malformed_rows: int,
+    canonicalize_headers: bool,
     load_timestamp: datetime,
     source_file_string: str,
     run_id: str | None,
@@ -352,7 +356,12 @@ def _load_chunk_with_bcp(
 
     def _process_reader(reader) -> tuple[int, int, int, int, Path]:
         try:
-            header = trim_trailing_blank_header_columns(next(reader))
+            raw_header = trim_trailing_blank_header_columns(next(reader))
+            header = (
+                build_canonical_column_names(raw_header)
+                if canonicalize_headers
+                else raw_header
+            )
         except StopIteration as e:
             raise ValueError(f"Raw load failed: CSV file has no data rows to load: {input_file}") from e
 

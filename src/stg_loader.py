@@ -6,6 +6,7 @@ from src.logger import get_logger
 
 logger = get_logger()
 RAW_METADATA_COLUMNS = {"LoadDate", "SFileName"}
+STAGING_IDENTITY_COLUMN = "AutoId"
 
 
 def load_raw_to_staging(
@@ -27,14 +28,21 @@ def load_raw_to_staging(
             f"Staging load failed for {staging_table}: no column definitions found for {source_table}."
         )
 
+    staging_rows = _build_staging_rows(all_rows, staging_table)
+    data_column_definitions = [
+        f"    [{row['staging_column_name']}] {row['defined_sql_type']} {row['nullability']}"
+        for row in staging_rows
+    ]
     column_definitions = ",\n".join(
-        f"    [{row['column_name']}] {row['defined_sql_type']} {row['nullability']}"
-        for row in all_rows
+        [
+            *data_column_definitions,
+            f"    [{STAGING_IDENTITY_COLUMN}] INT IDENTITY(1,1) NOT NULL",
+        ]
     )
-    insert_columns = ", ".join(f"[{row['column_name']}]" for row in all_rows)
+    insert_columns = ", ".join(f"[{row['staging_column_name']}]" for row in staging_rows)
     select_columns = ",\n".join(
-        f"    {_build_select_expression(row['column_name'], row['defined_sql_type'])} AS [{row['column_name']}]"
-        for row in all_rows
+        f"    {_build_select_expression(row['source_column_name'], row['defined_sql_type'])} AS [{row['staging_column_name']}]"
+        for row in staging_rows
     )
 
     schema_name, object_name = staging_table.split(".", maxsplit=1)
@@ -103,6 +111,51 @@ def load_raw_to_staging(
         ) from e
     finally:
         conn.close()
+
+
+def _build_staging_rows(
+    source_rows: list[dict[str, str]],
+    staging_table: str,
+) -> list[dict[str, str]]:
+    staging_rows = []
+    seen_staging_names: dict[str, str] = {}
+
+    for row in source_rows:
+        source_column_name = row["column_name"]
+        staging_column_name = _normalize_staging_column_name(source_column_name)
+        if staging_column_name.lower() == STAGING_IDENTITY_COLUMN.lower():
+            raise RuntimeError(
+                f"Staging load failed for {staging_table}: source column "
+                f"{source_column_name!r} conflicts with reserved staging identity "
+                f"column {STAGING_IDENTITY_COLUMN!r}."
+            )
+
+        existing_source_column = seen_staging_names.get(staging_column_name.lower())
+
+        if existing_source_column is not None:
+            raise RuntimeError(
+                f"Staging load failed for {staging_table}: columns "
+                f"{existing_source_column!r} and {source_column_name!r} both normalize "
+                f"to staging column {staging_column_name!r}."
+            )
+
+        seen_staging_names[staging_column_name.lower()] = source_column_name
+        staging_rows.append(
+            {
+                **row,
+                "source_column_name": source_column_name,
+                "staging_column_name": staging_column_name,
+            }
+        )
+
+    return staging_rows
+
+
+def _normalize_staging_column_name(column_name: str) -> str:
+    if column_name in RAW_METADATA_COLUMNS:
+        return column_name
+
+    return column_name.replace("-", "_")
 
 
 def _ensure_schema_exists(cursor, schema_name: str) -> None:
@@ -229,8 +282,8 @@ def _get_raw_table_columns(source_table: str) -> list[dict[str, str]]:
                         numeric_scale=row[4],
                     ),
                     "nullability": (
-                        "NULL"
-                        if row[0] in RAW_METADATA_COLUMNS and row[5] == "YES"
+                        _get_metadata_nullability(row[5])
+                        if row[0] in RAW_METADATA_COLUMNS
                         else _get_nullability_for_type(
                             _build_sql_type(
                                 data_type=row[1],
@@ -245,6 +298,10 @@ def _get_raw_table_columns(source_table: str) -> list[dict[str, str]]:
         return rows
     finally:
         conn.close()
+
+
+def _get_metadata_nullability(is_nullable: str) -> str:
+    return "NULL" if is_nullable == "YES" else "NOT NULL"
 
 
 def _get_nullability_for_type(defined_sql_type: str) -> str:

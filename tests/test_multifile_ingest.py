@@ -8,6 +8,7 @@ from src.generate_multifile_raw_pipeline_config import build_pipeline_config, ex
 from src.preload_profiler import _build_aggregate_source_file_label as build_profile_label
 from src.preload_profiler import _get_common_parent as get_profile_common_parent
 from src.preload_profiler import _merge_column_profiles
+from src.preload_profiler import profile_csv_file
 from src.preload_profiler import _resolve_source_files as resolve_profile_source_files
 
 
@@ -82,6 +83,14 @@ def test_extract_entity_name_uses_prefix_before_date_ranges() -> None:
     assert extract_entity_name("VOUCHER_LINE_01012024_06302024_1.csv") == "VOUCHER_LINE"
     assert extract_entity_name("PAYMENT_TBL_01012022_09302024.csv") == "PAYMENT_TBL"
     assert extract_entity_name("custom_name.csv") == "custom_name"
+    assert (
+        extract_entity_name(
+            "2024 BSEG Complete.csv",
+            strip_prefix_regex=r"^\d{4}\s+",
+            strip_suffix_regex=r"\s+Complete$",
+        )
+        == "BSEG"
+    )
 
 
 def test_build_pipeline_config_groups_duplicate_entities_across_folders() -> None:
@@ -114,3 +123,63 @@ def test_build_pipeline_config_groups_duplicate_entities_across_folders() -> Non
     finally:
         if inbound_root.exists():
             shutil.rmtree(inbound_root)
+
+
+def test_build_pipeline_config_can_split_schema_variants_and_canonicalize_headers() -> None:
+    inbound_root = Path("tmp") / "test_variant_ingest"
+    if inbound_root.exists():
+        shutil.rmtree(inbound_root)
+    inbound_root.mkdir(parents=True)
+
+    (inbound_root / "2023 VENDOR.csv").write_text(
+        "Doc. Date,,Amount,Amount\n2024-01-01,x,10,20\n",
+        encoding="utf-8",
+    )
+    (inbound_root / "2024 VENDOR.csv").write_text(
+        "Doc. Date,,Amount,Amount,Extra\n2024-01-01,x,10,20,y\n",
+        encoding="utf-8",
+    )
+
+    try:
+        config = build_pipeline_config(
+            inbound_root,
+            strip_prefix_regex=r"^\d{4}\s+",
+            split_schema_variants=True,
+            canonicalize_headers=True,
+        )
+
+        assert sorted(config) == ["VENDOR_V01", "VENDOR_V02"]
+        first_profile = config["VENDOR_V01"]["preload_profile"]
+        assert first_profile["canonicalize_headers"] is True
+        assert first_profile["column_mappings"] == {
+            "Doc_Date": "Doc_Date",
+            "Column_002": "Column_002",
+            "Amount": "Amount",
+            "Amount_2": "Amount_2",
+        }
+    finally:
+        if inbound_root.exists():
+            shutil.rmtree(inbound_root)
+
+
+def test_profile_csv_file_can_canonicalize_duplicate_headers(tmp_path: Path) -> None:
+    source_file = tmp_path / "sap.csv"
+    source_file.write_text("Amount,,Amount\n10,x,20\n", encoding="utf-8")
+
+    profile = profile_csv_file(
+        {
+            "source_file": str(source_file),
+            "column_mappings": {
+                "Amount": "Amount",
+                "Amount_2": "Amount_2",
+                "Column_003": "Column_003",
+            },
+            "max_malformed_rows": 0,
+            "has_header": True,
+            "delimiter": ",",
+            "canonicalize_headers": True,
+        }
+    )
+
+    assert profile["row_count"] == 1
+    assert list(profile["column_length_profile"]) == ["Amount", "Column_002", "Amount_2"]

@@ -4,6 +4,7 @@ from pathlib import Path
 
 from src.csv_row_repair import iter_repaired_csv_rows
 from src.csv_utils import (
+    build_canonical_column_names,
     ensure_max_csv_field_size,
     trim_trailing_blank_header_columns,
     trim_trailing_blank_row_values,
@@ -25,6 +26,7 @@ def profile_csv_file(
     has_header = profile_config["has_header"]
     max_malformed_rows = profile_config.get("max_malformed_rows", 0)
     row_repair_strategy = profile_config.get("row_repair_strategy")
+    canonicalize_headers = bool(profile_config.get("canonicalize_headers", False))
     prefix = f"[run_id={run_id}] " if run_id else ""
 
     aggregate_source_file = _build_aggregate_source_file_label(source_files)
@@ -43,6 +45,7 @@ def profile_csv_file(
             has_header=has_header,
             max_malformed_rows=max_malformed_rows,
             row_repair_strategy=row_repair_strategy,
+            canonicalize_headers=canonicalize_headers,
         )
         if aggregate_profile is None:
             aggregate_profile = single_profile
@@ -104,6 +107,7 @@ def _profile_single_csv_file(
     has_header: bool,
     max_malformed_rows: int,
     row_repair_strategy: str | None,
+    canonicalize_headers: bool,
 ) -> dict[str, object]:
     if not source_file.exists():
         raise FileNotFoundError(f"Pre-load profile failed: source file not found: {source_file}")
@@ -120,6 +124,7 @@ def _profile_single_csv_file(
                     has_header=has_header,
                     max_malformed_rows=max_malformed_rows,
                     row_repair_strategy=row_repair_strategy,
+                    canonicalize_headers=canonicalize_headers,
                 )
         except UnicodeDecodeError as exc:
             last_error = exc
@@ -139,6 +144,7 @@ def _profile_open_csv_reader(
     has_header: bool,
     max_malformed_rows: int,
     row_repair_strategy: str | None,
+    canonicalize_headers: bool,
 ) -> dict[str, object]:
     try:
         first_row = next(reader)
@@ -148,13 +154,18 @@ def _profile_open_csv_reader(
     if not has_header:
         raise ValueError("Pre-load profile failed: CSV profiling requires has_header=True.")
 
-    actual_columns = trim_trailing_blank_header_columns(first_row)
+    raw_columns = trim_trailing_blank_header_columns(first_row)
     duplicate_headers = sorted(
         {
             column
-            for column in actual_columns
-            if column and actual_columns.count(column) > 1
+            for column in raw_columns
+            if column and raw_columns.count(column) > 1
         }
+    )
+    actual_columns = (
+        build_canonical_column_names(raw_columns)
+        if canonicalize_headers
+        else raw_columns
     )
     column_length_profile = {
         column: _build_initial_column_profile(index + 1)

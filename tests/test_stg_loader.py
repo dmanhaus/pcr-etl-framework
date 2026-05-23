@@ -74,11 +74,13 @@ def test_load_raw_to_staging_prefers_audited_profile_types(
 ) -> None:
     profile_rows = [
         ("strClient", "VARCHAR(4000)", "NOT NULL"),
+        ("PO-NUMBER", "VARCHAR(4000)", "NOT NULL"),
         ("dClaimAmount", "MONEY", "NOT NULL"),
         ("dtClaimInvoiceDate", "DATE", "NULL"),
     ]
     raw_rows = [
         ("strClient", "varchar", 4000, None, None, "YES"),
+        ("PO-NUMBER", "varchar", 4000, None, None, "YES"),
         ("dClaimAmount", "varchar", 4000, None, None, "YES"),
         ("dtClaimInvoiceDate", "varchar", 4000, None, None, "YES"),
         ("LoadDate", "datetime", None, None, None, "NO"),
@@ -99,15 +101,22 @@ def test_load_raw_to_staging_prefers_audited_profile_types(
 
     combined_sql = "\n".join(cursor.executed_sql)
     assert "CREATE TABLE stg.ClaimReport140" in combined_sql
+    assert "[PO_NUMBER] VARCHAR(4000) NOT NULL" in combined_sql
+    assert "[PO-NUMBER] VARCHAR(4000) NOT NULL" not in combined_sql
     assert "[dClaimAmount] MONEY NOT NULL" in combined_sql
     assert "[dtClaimInvoiceDate] DATE NULL" in combined_sql
     assert "[LoadDate] DATETIME NOT NULL" in combined_sql
     assert "[SFileName] VARCHAR(255) NOT NULL" in combined_sql
+    assert "[AutoId] INT IDENTITY(1,1) NOT NULL" in combined_sql
+    assert "CAST(ISNULL(NULLIF(LTRIM(RTRIM([PO-NUMBER])), ''), '') AS VARCHAR(4000)) AS [PO_NUMBER]" in combined_sql
     assert "TRY_CAST(NULLIF(LTRIM(RTRIM([dClaimAmount])), '') AS MONEY)" in combined_sql
     assert "TRY_CAST(NULLIF(LTRIM(RTRIM([dtClaimInvoiceDate])), '') AS DATE)" in combined_sql
-    assert "SELECT\n    [LoadDate] AS [LoadDate]" in combined_sql
+    assert "[LoadDate] AS [LoadDate]" in combined_sql
     assert "[SFileName] AS [SFileName]" in combined_sql
-    assert "INTO stg.ClaimReport140" not in combined_sql
+    assert "INSERT INTO stg.ClaimReport140 ([strClient], [PO_NUMBER], [dClaimAmount], [dtClaimInvoiceDate], [LoadDate], [SFileName])" in combined_sql
+    assert "INSERT INTO stg.ClaimReport140 ([strClient], [PO_NUMBER], [dClaimAmount], [dtClaimInvoiceDate], [LoadDate], [SFileName], [AutoId])" not in combined_sql
+    assert "INSERT INTO stg.ClaimReport140" in combined_sql
+    assert "SELECT INTO stg.ClaimReport140" not in combined_sql
 
 
 def test_load_raw_to_staging_falls_back_to_raw_schema_when_profile_missing(
@@ -134,5 +143,59 @@ def test_load_raw_to_staging_falls_back_to_raw_schema_when_profile_missing(
     combined_sql = "\n".join(cursor.executed_sql)
     assert "[strClient] VARCHAR(4000) NOT NULL" in combined_sql
     assert "[LoadDate] DATETIME NOT NULL" in combined_sql
+    assert "[AutoId] INT IDENTITY(1,1) NOT NULL" in combined_sql
     assert "CAST(ISNULL(NULLIF(LTRIM(RTRIM([strClient])), ''), '') AS VARCHAR(4000))" in combined_sql
     assert "AS [LoadDate]" in combined_sql
+
+
+def test_load_raw_to_staging_rejects_duplicate_normalized_names(
+    monkeypatch,
+) -> None:
+    cursor = FakeCursor(
+        profile_rows=[
+            ("PO-NUMBER", "VARCHAR(4000)", "NOT NULL"),
+            ("PO_NUMBER", "VARCHAR(4000)", "NOT NULL"),
+        ],
+        raw_rows=[],
+        row_count=0,
+    )
+    connection = FakeConnection(cursor)
+
+    monkeypatch.setattr(stg_loader, "get_connection", lambda: connection)
+    monkeypatch.setattr(stg_loader, "insert_load_execution_log", lambda **_: None)
+
+    try:
+        stg_loader.load_raw_to_staging(
+            source_table="raw.ClaimReport140",
+            staging_table="stg.ClaimReport140",
+        )
+    except RuntimeError as exc:
+        assert "both normalize to staging column 'PO_NUMBER'" in str(exc)
+    else:
+        raise AssertionError("Expected duplicate normalized staging names to fail.")
+
+
+def test_load_raw_to_staging_rejects_reserved_autoid_source_name(
+    monkeypatch,
+) -> None:
+    cursor = FakeCursor(
+        profile_rows=[
+            ("AutoId", "VARCHAR(4000)", "NOT NULL"),
+        ],
+        raw_rows=[],
+        row_count=0,
+    )
+    connection = FakeConnection(cursor)
+
+    monkeypatch.setattr(stg_loader, "get_connection", lambda: connection)
+    monkeypatch.setattr(stg_loader, "insert_load_execution_log", lambda **_: None)
+
+    try:
+        stg_loader.load_raw_to_staging(
+            source_table="raw.ClaimReport140",
+            staging_table="stg.ClaimReport140",
+        )
+    except RuntimeError as exc:
+        assert "conflicts with reserved staging identity column 'AutoId'" in str(exc)
+    else:
+        raise AssertionError("Expected reserved AutoId source name to fail.")

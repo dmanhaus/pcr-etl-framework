@@ -1,4 +1,6 @@
 import csv
+import re
+from collections import Counter
 import sys
 
 
@@ -37,3 +39,33 @@ def trim_trailing_blank_row_values(row: list[str], expected_column_count: int) -
         return row[:expected_column_count]
 
     return row
+
+
+def build_canonical_column_names(header: list[str]) -> list[str]:
+    occurrence_counts: Counter[str] = Counter()
+    canonical_columns = []
+
+    for position, column_name in enumerate(header, start=1):
+        stripped_column_name = (column_name or "").strip()
+        base_name = (
+            sanitize_column_name(stripped_column_name)
+            if stripped_column_name
+            else f"Column_{position:03d}"
+        )
+        occurrence_counts[base_name] += 1
+        if occurrence_counts[base_name] == 1:
+            canonical_columns.append(base_name)
+        else:
+            canonical_columns.append(f"{base_name}_{occurrence_counts[base_name]}")
+
+    return canonical_columns
+
+
+def sanitize_column_name(column_name: str) -> str:
+    normalized = re.sub(r"[^A-Za-z0-9]+", "_", column_name.strip())
+    normalized = re.sub(r"_+", "_", normalized).strip("_")
+    if not normalized:
+        return "Column"
+    if normalized[0].isdigit():
+        normalized = f"Column_{normalized}"
+    return normalized[:120]
