@@ -7,6 +7,7 @@ from pathlib import Path
 
 from src.audit_logger import insert_load_execution_log
 from src.config_loader import load_pipeline_config
+from src.csv_utils import sanitize_column_name
 from src.db_connection import get_connection
 from src.stg_loader import STAGING_IDENTITY_COLUMN
 
@@ -65,11 +66,15 @@ def load_harmonized_staging(
         cursor.execute(create_sql)
         inserted_rows = 0
         for variant in variants:
+            source_column_map = _build_source_column_map(
+                profile_rows[variant["source_table"]],
+                variant["source_table"],
+            )
             insert_sql = build_insert_variant_sql(
                 staging_table=staging_table,
                 variant=variant,
                 union_columns=union_columns,
-                source_columns={row["column_name"] for row in profile_rows[variant["source_table"]]},
+                source_column_map=source_column_map,
             )
             cursor.execute(insert_sql)
             inserted_rows += cursor.rowcount if cursor.rowcount and cursor.rowcount > 0 else 0
@@ -152,7 +157,7 @@ def build_insert_variant_sql(
     staging_table: str,
     variant: dict[str, str],
     union_columns: list[str],
-    source_columns: set[str],
+    source_column_map: dict[str, str],
 ) -> str:
     insert_columns = [
         *union_columns,
@@ -160,9 +165,10 @@ def build_insert_variant_sql(
     ]
     select_expressions = []
     for column_name in union_columns:
-        if column_name in source_columns:
+        source_column_name = source_column_map.get(column_name)
+        if source_column_name is not None:
             select_expressions.append(
-                f"    CAST(NULLIF(LTRIM(RTRIM([{column_name}])), '') AS VARCHAR(4000)) AS [{column_name}]"
+                f"    CAST(NULLIF(LTRIM(RTRIM([{source_column_name}])), '') AS VARCHAR(4000)) AS [{column_name}]"
             )
         else:
             select_expressions.append(f"    CAST(NULL AS VARCHAR(4000)) AS [{column_name}]")
@@ -264,7 +270,7 @@ def _build_union_columns(
             profile_rows[variant["source_table"]],
             key=lambda item: int(item["ordinal_position"]),
         ):
-            column_name = str(row["column_name"])
+            column_name = _normalize_harmonized_column_name(str(row["column_name"]))
             if column_name in seen_columns:
                 continue
             if (
@@ -285,10 +291,35 @@ def _generated_blank_non_null_counts(
     counts: dict[str, int] = defaultdict(int)
     for rows in profile_rows.values():
         for row in rows:
-            column_name = str(row["column_name"])
+            column_name = _normalize_harmonized_column_name(str(row["column_name"]))
             if _is_generated_blank_header_column(column_name):
                 counts[column_name] += int(row["non_null_row_count"])
     return counts
+
+
+def _build_source_column_map(
+    profile_rows: list[dict[str, object]],
+    source_table: str,
+) -> dict[str, str]:
+    source_column_map = {}
+    for row in profile_rows:
+        source_column_name = str(row["column_name"])
+        harmonized_column_name = _normalize_harmonized_column_name(source_column_name)
+        existing_source_column = source_column_map.get(harmonized_column_name)
+        if existing_source_column is not None:
+            raise ValueError(
+                f"Source table {source_table} has columns {existing_source_column!r} "
+                f"and {source_column_name!r} that both normalize to "
+                f"{harmonized_column_name!r}."
+            )
+        source_column_map[harmonized_column_name] = source_column_name
+    return source_column_map
+
+
+def _normalize_harmonized_column_name(column_name: str) -> str:
+    if column_name in {name for name, _, _ in HARMONIZED_METADATA_COLUMNS}:
+        return column_name
+    return sanitize_column_name(column_name)
 
 
 def _is_generated_blank_header_column(column_name: str) -> bool:

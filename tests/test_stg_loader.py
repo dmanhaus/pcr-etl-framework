@@ -175,6 +175,34 @@ def test_load_raw_to_staging_rejects_duplicate_normalized_names(
         raise AssertionError("Expected duplicate normalized staging names to fail.")
 
 
+def test_load_raw_to_staging_normalizes_spaces_and_removes_dots(
+    monkeypatch,
+) -> None:
+    cursor = FakeCursor(
+        profile_rows=[
+            ("Pur. Doc.", "VARCHAR(4000)", "NOT NULL"),
+            ("Doc Date", "DATE", "NULL"),
+        ],
+        raw_rows=[],
+        row_count=0,
+    )
+    connection = FakeConnection(cursor)
+
+    monkeypatch.setattr(stg_loader, "get_connection", lambda: connection)
+    monkeypatch.setattr(stg_loader, "insert_load_execution_log", lambda **_: None)
+
+    stg_loader.load_raw_to_staging(
+        source_table="raw.EKKO",
+        staging_table="stg.EKKO",
+    )
+
+    combined_sql = "\n".join(cursor.executed_sql)
+    assert "[Pur_Doc] VARCHAR(4000) NOT NULL" in combined_sql
+    assert "[Doc_Date] DATE NULL" in combined_sql
+    assert "AS [Pur_Doc]" in combined_sql
+    assert "AS [Doc_Date]" in combined_sql
+
+
 def test_load_raw_to_staging_rejects_reserved_autoid_source_name(
     monkeypatch,
 ) -> None:

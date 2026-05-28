@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from src.audit_logger import insert_load_execution_log
+from src.csv_utils import sanitize_column_name
 from src.db_connection import get_connection
 from src.logger import get_logger
 
@@ -155,7 +156,7 @@ def _normalize_staging_column_name(column_name: str) -> str:
     if column_name in RAW_METADATA_COLUMNS:
         return column_name
 
-    return column_name.replace("-", "_")
+    return sanitize_column_name(column_name)
 
 
 def _ensure_schema_exists(cursor, schema_name: str) -> None:

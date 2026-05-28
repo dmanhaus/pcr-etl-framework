@@ -24,7 +24,7 @@ def test_build_insert_variant_sql_fills_missing_columns_with_null() -> None:
         staging_table="stg.BSAK",
         variant={"pipeline_name": "BSAK_V01", "source_table": "raw.BSAK_V01"},
         union_columns=["CoCd", "Supplier", "VariantOnly"],
-        source_columns={"CoCd", "Supplier"},
+        source_column_map={"CoCd": "CoCd", "Supplier": "Supplier"},
     )
 
     assert "CAST(NULLIF(LTRIM(RTRIM([CoCd])), '') AS VARCHAR(4000)) AS [CoCd]" in sql
@@ -54,3 +54,27 @@ def test_build_union_columns_drops_empty_generated_blank_header_columns() -> Non
     }
 
     assert _build_union_columns(variants, profile_rows) == ["CoCd", "Column_031"]
+
+
+def test_harmonized_loader_normalizes_spaces_and_removes_dots() -> None:
+    variants = [{"pipeline_name": "EKKO_V01", "source_table": "raw.EKKO_V01"}]
+    profile_rows = {
+        "raw.EKKO_V01": [
+            {"column_name": "Pur. Doc.", "ordinal_position": 1, "non_null_row_count": 10},
+            {"column_name": "Doc Date", "ordinal_position": 2, "non_null_row_count": 10},
+        ],
+    }
+
+    assert _build_union_columns(variants, profile_rows) == ["Pur_Doc", "Doc_Date"]
+
+    sql = build_insert_variant_sql(
+        staging_table="hrm.EKKO",
+        variant={"pipeline_name": "EKKO_V01", "source_table": "raw.EKKO_V01"},
+        union_columns=["Pur_Doc", "Doc_Date"],
+        source_column_map={"Pur_Doc": "Pur. Doc.", "Doc_Date": "Doc Date"},
+    )
+
+    assert "LTRIM(RTRIM([Pur. Doc.]))" in sql
+    assert "AS [Pur_Doc]" in sql
+    assert "LTRIM(RTRIM([Doc Date]))" in sql
+    assert "AS [Doc_Date]" in sql

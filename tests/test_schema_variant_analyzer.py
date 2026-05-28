@@ -19,7 +19,17 @@ def test_extract_entity_name_uses_generic_prefix_and_suffix_rules() -> None:
 
 def test_build_canonical_column_names_handles_blanks_duplicates_and_punctuation() -> None:
     columns = build_canonical_column_names(
-        ["Doc. Date", "", "Amount", "Amount", "123 Code", "Pur. Doc."]
+        [
+            "Doc. Date",
+            "",
+            "Amount",
+            "Amount",
+            "123 Code",
+            "Pur. Doc.",
+            "A.B",
+            ".Name",
+            "Name.",
+        ]
     )
 
     assert columns == [
@@ -29,6 +39,9 @@ def test_build_canonical_column_names_handles_blanks_duplicates_and_punctuation(
         "Amount_2",
         "Column_123_Code",
         "Pur_Doc",
+        "A_B",
+        "Name",
+        "Name_2",
     ]
 
 

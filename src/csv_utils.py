@@ -62,7 +62,9 @@ def build_canonical_column_names(header: list[str]) -> list[str]:
 
 
 def sanitize_column_name(column_name: str) -> str:
-    normalized = re.sub(r"[^A-Za-z0-9]+", "_", column_name.strip())
+    dot_separated_words = re.sub(r"(?<=[A-Za-z])\.\s*(?=[A-Za-z])", "_", column_name.strip())
+    without_remaining_dots = dot_separated_words.replace(".", "")
+    normalized = re.sub(r"[^A-Za-z0-9]+", "_", without_remaining_dots)
     normalized = re.sub(r"_+", "_", normalized).strip("_")
     if not normalized:
         return "Column"

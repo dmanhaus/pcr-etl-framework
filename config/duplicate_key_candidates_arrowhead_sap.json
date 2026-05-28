@@ -1,0 +1,56 @@
+{
+  "client_name": "Arrowhead_sap",
+  "layer": "stg",
+  "winner_rule": "MAX(AutoId)",
+  "notes": "Candidate duplicate-key review config. These keys are ERP-informed hypotheses, not delete-approved rules.",
+  "evaluations": [
+    {
+      "label": "BKPF_document_header",
+      "table_name": "stg.BKPF",
+      "key_columns": ["CoCd", "DocumentNo", "Year"],
+      "notes": "Candidate accounting document header grain."
+    },
+    {
+      "label": "BSAK_cleared_vendor_item",
+      "table_name": "stg.BSAK",
+      "key_columns": ["CoCd", "Supplier", "Year", "DocumentNo", "Itm"],
+      "notes": "Candidate cleared vendor line grain."
+    },
+    {
+      "label": "BSEG_accounting_document_item",
+      "table_name": "stg.BSEG",
+      "key_columns": ["CoCd", "DocumentNo", "Year", "Itm"],
+      "notes": "Candidate accounting document line grain."
+    },
+    {
+      "label": "BSIK_open_vendor_item",
+      "table_name": "stg.BSIK",
+      "key_columns": ["CoCd", "Supplier", "Year", "DocumentNo", "Itm"],
+      "notes": "Candidate open vendor line grain."
+    },
+    {
+      "label": "EKBE_purchase_history_event",
+      "table_name": "stg.EKBE",
+      "key_columns": ["Pur_Doc", "Item", "Transact", "MatYr", "Mat_Doc", "Item_2"],
+      "notes": "Candidate purchasing history event grain. Prior scan showed duplicate pressure; review before any delete."
+    },
+    {
+      "label": "EKKO_purchase_document_header",
+      "table_name": "stg.EKKO",
+      "key_columns": ["Pur_Doc"],
+      "notes": "Candidate purchasing document header grain. Header-like rows should be excluded and reviewed as source contamination."
+    },
+    {
+      "label": "EKPO_purchase_document_item",
+      "table_name": "stg.EKPO",
+      "key_columns": ["Pur_Doc", "Item"],
+      "notes": "Candidate purchasing document item grain."
+    },
+    {
+      "label": "PAYR_payment_account_year",
+      "table_name": "stg.PAYR",
+      "key_columns": ["CoCd", "House_Bk", "Acct_ID", "Payment", "Year"],
+      "notes": "Candidate payment grain. Prior scan showed limited duplicate pressure; review samples."
+    }
+  ]
+}
