@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import re
 from decimal import Decimal, InvalidOperation
+
+from src.numeric_normalization import normalize_numeric_candidate
 from pathlib import Path
 
 from src.csv_loader import BCP_FIELD_TERMINATOR
@@ -253,8 +255,12 @@ def _parse_boolean_like(value: str) -> bool | None:
 
 
 def _normalize_integer_like(value: str, sql_type: str) -> str:
+    normalized_value = normalize_numeric_candidate(value)
+    if normalized_value is None:
+        raise ValueError(f"Value '{value}' is not valid for SQL type {sql_type}.")
+
     try:
-        parsed_decimal = Decimal(value)
+        parsed_decimal = Decimal(normalized_value)
     except (InvalidOperation, ValueError) as exc:
         raise ValueError(f"Value '{value}' is not valid for SQL type {sql_type}.") from exc
 
@@ -269,8 +275,12 @@ def _normalize_decimal_like(value: str, sql_type: str) -> str:
     if decimal_match is None:
         return value
 
+    normalized_value = normalize_numeric_candidate(value)
+    if normalized_value is None:
+        raise ValueError(f"Value '{value}' is not valid for SQL type {sql_type}.")
+
     try:
-        parsed_decimal = Decimal(value)
+        parsed_decimal = Decimal(normalized_value)
     except (InvalidOperation, ValueError) as exc:
         raise ValueError(f"Value '{value}' is not valid for SQL type {sql_type}.") from exc
 

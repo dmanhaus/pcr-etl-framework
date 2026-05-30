@@ -8,6 +8,7 @@ from pathlib import Path
 
 from src.audit_logger import insert_load_execution_log
 from src.db_connection import get_connection
+from src.numeric_normalization import sql_numeric_normalization_expression
 from src.stg_loader import STAGING_IDENTITY_COLUMN
 
 METADATA_COLUMNS = {"SourceVariant", "SourceTable", "LoadDate", "SFileName"}
@@ -426,8 +427,9 @@ def _typed_select_expression(source_expression: str, column_name: str, sql_type:
     if _is_date_like_type(sql_type):
         return f"TRY_CAST({normalized} AS {sql_type}) AS [{column_name}]"
     if _is_numeric_type(sql_type):
+        numeric_value = sql_numeric_normalization_expression(normalized)
         return (
-            f"ISNULL(TRY_CAST({normalized} AS {sql_type}), "
+            f"ISNULL(TRY_CAST({numeric_value} AS {sql_type}), "
             f"CAST(0 AS {sql_type})) AS [{column_name}]"
         )
     if _is_varchar_type(sql_type):

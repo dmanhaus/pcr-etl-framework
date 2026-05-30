@@ -27,6 +27,7 @@ def profile_csv_file(
     max_malformed_rows = profile_config.get("max_malformed_rows", 0)
     row_repair_strategy = profile_config.get("row_repair_strategy")
     canonicalize_headers = bool(profile_config.get("canonicalize_headers", False))
+    header_row_number = int(profile_config.get("header_row_number", 1))
     prefix = f"[run_id={run_id}] " if run_id else ""
 
     aggregate_source_file = _build_aggregate_source_file_label(source_files)
@@ -46,6 +47,7 @@ def profile_csv_file(
             max_malformed_rows=max_malformed_rows,
             row_repair_strategy=row_repair_strategy,
             canonicalize_headers=canonicalize_headers,
+            header_row_number=header_row_number,
         )
         if aggregate_profile is None:
             aggregate_profile = single_profile
@@ -108,6 +110,7 @@ def _profile_single_csv_file(
     max_malformed_rows: int,
     row_repair_strategy: str | None,
     canonicalize_headers: bool,
+    header_row_number: int,
 ) -> dict[str, object]:
     if not source_file.exists():
         raise FileNotFoundError(f"Pre-load profile failed: source file not found: {source_file}")
@@ -125,6 +128,7 @@ def _profile_single_csv_file(
                     max_malformed_rows=max_malformed_rows,
                     row_repair_strategy=row_repair_strategy,
                     canonicalize_headers=canonicalize_headers,
+                    header_row_number=header_row_number,
                 )
         except UnicodeDecodeError as exc:
             last_error = exc
@@ -145,11 +149,15 @@ def _profile_open_csv_reader(
     max_malformed_rows: int,
     row_repair_strategy: str | None,
     canonicalize_headers: bool,
+    header_row_number: int,
 ) -> dict[str, object]:
     try:
-        first_row = next(reader)
+        first_row = _read_header_row(reader, header_row_number)
     except StopIteration as e:
-        raise ValueError(f"Pre-load profile failed: CSV file is empty: {source_file}") from e
+        raise ValueError(
+            f"Pre-load profile failed: CSV file does not contain header row "
+            f"{header_row_number}: {source_file}"
+        ) from e
 
     if not has_header:
         raise ValueError("Pre-load profile failed: CSV profiling requires has_header=True.")
@@ -227,6 +235,17 @@ def _profile_open_csv_reader(
 def _iter_trimmed_reader_rows(reader, expected_column_count: int):
     for row in reader:
         yield trim_trailing_blank_row_values(row, expected_column_count)
+
+
+def _read_header_row(reader, header_row_number: int) -> list[str]:
+    if header_row_number < 1:
+        raise ValueError("header_row_number must be at least 1.")
+
+    for row_number, row in enumerate(reader, start=1):
+        if row_number == header_row_number:
+            return row
+
+    raise StopIteration
 
 
 def _merge_column_profiles(

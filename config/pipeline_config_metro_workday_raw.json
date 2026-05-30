@@ -1,0 +1,183 @@
+{
+  "SupplierInvoices": {
+    "source_table": "raw.SupplierInvoices",
+    "preload_profile": {
+      "source_files": [
+        "D:\\RawData\\Metro_workday\\Find Supplier Invoices 7-1-24 to 5-28-26 2026-05-28 10_50 CDT.csv"
+      ],
+      "column_mappings": {
+        "Invoice_Number": "Invoice_Number",
+        "Company": "Company",
+        "Status": "Status",
+        "Supplier": "Supplier",
+        "Supplier_s_Invoice_Number": "Supplier_s_Invoice_Number",
+        "Invoice_Date": "Invoice_Date",
+        "Memo": "Memo",
+        "Discount_Date": "Discount_Date",
+        "Due_Date": "Due_Date",
+        "Invoice_Amount": "Invoice_Amount",
+        "Balance_Due": "Balance_Due",
+        "Currency": "Currency",
+        "On_Hold": "On_Hold",
+        "Adjustment": "Adjustment",
+        "Adjustment_Reason": "Adjustment_Reason",
+        "Procurement_Related": "Procurement_Related",
+        "Purchase_Orders": "Purchase_Orders",
+        "External_PO_Number": "External_PO_Number"
+      },
+      "max_malformed_rows": 0,
+      "has_header": true,
+      "delimiter": ",",
+      "canonicalize_headers": true,
+      "header_row_number": 1
+    },
+    "staging_table": "stg.SupplierInvoices"
+  },
+  "Suppliers": {
+    "source_table": "raw.Suppliers",
+    "preload_profile": {
+      "source_files": [
+        "D:\\RawData\\Metro_workday\\Find_Suppliers.csv"
+      ],
+      "column_mappings": {
+        "Supplier": "Supplier",
+        "Supplier_Name": "Supplier_Name",
+        "Supplier_ID": "Supplier_ID",
+        "Supplier_Status": "Supplier_Status",
+        "Supplier_Category": "Supplier_Category",
+        "Supplier_Group": "Supplier_Group",
+        "Customer_Account_Number": "Customer_Account_Number",
+        "DUNS_Number": "DUNS_Number",
+        "Alternate_Name": "Alternate_Name",
+        "Supplier_Contacts": "Supplier_Contacts",
+        "Parent_Supplier": "Parent_Supplier",
+        "IRS_1099_Supplier": "IRS_1099_Supplier",
+        "Remit_To_Address": "Remit_To_Address",
+        "Worktag_Only": "Worktag_Only",
+        "Screening_Status": "Screening_Status"
+      },
+      "max_malformed_rows": 0,
+      "has_header": true,
+      "delimiter": ",",
+      "canonicalize_headers": true,
+      "header_row_number": 1
+    },
+    "staging_table": "stg.Suppliers"
+  },
+  "ItemMaster": {
+    "source_table": "raw.ItemMaster",
+    "preload_profile": {
+      "source_files": [
+        "D:\\RawData\\Metro_workday\\Item Master.csv"
+      ],
+      "column_mappings": {
+        "Purchase_Item": "Purchase_Item",
+        "Item_Identifier": "Item_Identifier",
+        "Item_Name": "Item_Name",
+        "Item_Description": "Item_Description",
+        "Purchase_Item_Status": "Purchase_Item_Status",
+        "Spend_Category": "Spend_Category",
+        "Item_Tags": "Item_Tags",
+        "Currency": "Currency",
+        "Unit_Price": "Unit_Price",
+        "Packaging_String": "Packaging_String",
+        "Base_Unit_of_Measure": "Base_Unit_of_Measure",
+        "Units_of_Measure_Attributes": "Units_of_Measure_Attributes",
+        "Accounting_Treatment": "Accounting_Treatment",
+        "Alternate_Item_Identifiers_for_Purchase_Item": "Alternate_Item_Identifiers_for_Purchase_Item",
+        "Manufacturer": "Manufacturer",
+        "Manufacturer_Part_Id": "Manufacturer_Part_Id",
+        "UNSPSC": "UNSPSC",
+        "Supplier": "Supplier",
+        "Supplier_Item_Identifier": "Supplier_Item_Identifier",
+        "Supplier_Contracts": "Supplier_Contracts",
+        "Supplier_Unit_Price": "Supplier_Unit_Price",
+        "Supplier_Default_Ordering_UOM": "Supplier_Default_Ordering_UOM",
+        "Supplier_Default_Ordering_UOM_Conversion_Factor": "Supplier_Default_Ordering_UOM_Conversion_Factor",
+        "Inventory_Site": "Inventory_Site",
+        "Item_Site_Status": "Item_Site_Status",
+        "Default_Put_Away_Location": "Default_Put_Away_Location",
+        "Preferred_Picking_Location": "Preferred_Picking_Location",
+        "Replenishment_Type": "Replenishment_Type",
+        "Reorder_Point_Quantity": "Reorder_Point_Quantity",
+        "Maximum_Quantity": "Maximum_Quantity",
+        "Fixed_Order_Quantity": "Fixed_Order_Quantity"
+      },
+      "max_malformed_rows": 0,
+      "has_header": true,
+      "delimiter": ",",
+      "canonicalize_headers": true,
+      "header_row_number": 8
+    },
+    "staging_table": "stg.ItemMaster"
+  },
+  "PurchaseOrderLines": {
+    "source_table": "raw.PurchaseOrderLines",
+    "preload_profile": {
+      "source_files": [
+        "D:\\RawData\\Metro_workday\\Purchase Order Lines 7-1-24 to 5-28-26.csv"
+      ],
+      "column_mappings": {
+        "Company": "Company",
+        "Requisition_Type": "Requisition_Type",
+        "Purchase_Order_Date": "Purchase_Order_Date",
+        "Purchase_Order": "Purchase_Order",
+        "Purchase_Order_Type": "Purchase_Order_Type",
+        "Buyer": "Buyer",
+        "Purchase_Order_Line": "Purchase_Order_Line",
+        "Issue_Option": "Issue_Option",
+        "Receiving_Status": "Receiving_Status",
+        "Line_Payment_Status": "Line_Payment_Status",
+        "Status_for_Purchase_Order_Line_Distribution": "Status_for_Purchase_Order_Line_Distribution",
+        "Acknowledgment_Exsists": "Acknowledgment_Exsists",
+        "Purchase_Order_Type_2": "Purchase_Order_Type_2",
+        "Invoicing_Status": "Invoicing_Status",
+        "Cost_Center": "Cost_Center",
+        "Item": "Item",
+        "Supplier": "Supplier",
+        "Supplier_Item_Identifier": "Supplier_Item_Identifier",
+        "Item_Description": "Item_Description",
+        "Manufacturer": "Manufacturer",
+        "Manufacturer_Part_ID": "Manufacturer_Part_ID",
+        "Line_Memo": "Line_Memo",
+        "Quantity": "Quantity",
+        "Unit_of_Measure": "Unit_of_Measure",
+        "Unit_Cost": "Unit_Cost",
+        "Extended_Amount": "Extended_Amount",
+        "Total_PO_Amount": "Total_PO_Amount",
+        "Due_Date": "Due_Date"
+      },
+      "max_malformed_rows": 0,
+      "has_header": true,
+      "delimiter": ",",
+      "canonicalize_headers": true,
+      "header_row_number": 14
+    },
+    "staging_table": "stg.PurchaseOrderLines"
+  },
+  "SupplierPayments": {
+    "source_table": "raw.SupplierPayments",
+    "preload_profile": {
+      "source_files": [
+        "D:\\RawData\\Metro_workday\\Supplier Payments 7-1-2024 to 5-28-2026.csv"
+      ],
+      "column_mappings": {
+        "Transaction": "Transaction",
+        "Payment_Date": "Payment_Date",
+        "Status": "Status",
+        "Company": "Company",
+        "Supplier": "Supplier",
+        "Payment_Type": "Payment_Type",
+        "Payment_Amount": "Payment_Amount",
+        "Currency": "Currency",
+        "Supplier_Invoices_Paid": "Supplier_Invoices_Paid"
+      },
+      "max_malformed_rows": 0,
+      "has_header": true,
+      "delimiter": ",",
+      "canonicalize_headers": true,
+      "header_row_number": 7
+    },
+    "staging_table": "stg.SupplierPayments"
+  }
+}

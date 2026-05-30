@@ -2,6 +2,7 @@ import re
 from datetime import datetime
 
 from src.db_connection import get_connection
+from src.numeric_normalization import normalize_numeric_candidate
 
 
 def _ensure_audit_schema_exists(cursor) -> None:
@@ -675,17 +676,15 @@ def _tokenize_column_name(column_name: str) -> set[str]:
 
 
 def _is_integer_like_value(value: str | None) -> bool:
-    if value is None:
+    normalized_value = normalize_numeric_candidate(value)
+    if normalized_value is None:
         return False
-    normalized_value = value.strip().replace(",", "")
     return bool(re.fullmatch(r"[+-]?\d+", normalized_value))
 
 
 def _is_rate_like_numeric_value(value: str | None) -> bool:
-    if value is None:
-        return False
-    normalized_value = value.strip().replace(",", "")
-    if not re.fullmatch(r"[+-]?(?:\d+\.?\d*|\.\d+)", normalized_value):
+    normalized_value = normalize_numeric_candidate(value)
+    if normalized_value is None:
         return False
     if "." not in normalized_value:
         return False
@@ -722,8 +721,7 @@ def _infer_profile_value_type(value: str | None) -> str | None:
 
 
 def _is_numeric_like_value(value: str) -> bool:
-    normalized_value = value.replace(",", "")
-    return bool(re.fullmatch(r"[+-]?(?:\d+\.?\d*|\.\d+)", normalized_value))
+    return normalize_numeric_candidate(value) is not None
 
 
 def _is_datetime_like_value(value: str) -> bool:

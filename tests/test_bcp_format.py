@@ -15,6 +15,11 @@ def test_normalize_value_for_decimal_zero_scale_sql_type() -> None:
     assert normalize_value_for_sql_type("100.00", "DECIMAL(18,0)") == "100"
 
 
+def test_normalize_value_for_decimal_sql_type_accepts_accounting_currency() -> None:
+    assert normalize_value_for_sql_type("$(1,234.56)", "DECIMAL(18,2)") == "-1234.56"
+    assert normalize_value_for_sql_type("($1,234)", "DECIMAL(18,0)") == "-1234"
+
+
 def test_serialize_rows_for_bcp_appends_metadata_and_crlf() -> None:
     columns = [
         {"column_name": "BATCH-OPTION", "final_sql_type": "BIT"},

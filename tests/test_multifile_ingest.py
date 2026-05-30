@@ -183,3 +183,35 @@ def test_profile_csv_file_can_canonicalize_duplicate_headers(tmp_path: Path) -> 
 
     assert profile["row_count"] == 1
     assert list(profile["column_length_profile"]) == ["Amount", "Column_002", "Amount_2"]
+
+
+def test_profile_csv_file_can_skip_report_preamble_to_header(tmp_path: Path) -> None:
+    source_file = tmp_path / "workday_report.csv"
+    source_file.write_text(
+        "Report Title,,\nFilter,Active,\nTransaction,Payment Date,Amount\nACH-1,2026-01-01,10\n",
+        encoding="utf-8",
+    )
+
+    profile = profile_csv_file(
+        {
+            "source_file": str(source_file),
+            "column_mappings": {
+                "Transaction": "Transaction",
+                "Payment_Date": "Payment_Date",
+                "Amount": "Amount",
+            },
+            "max_malformed_rows": 0,
+            "has_header": True,
+            "delimiter": ",",
+            "canonicalize_headers": True,
+            "header_row_number": 3,
+        }
+    )
+
+    assert profile["row_count"] == 1
+    assert profile["malformed_row_count"] == 0
+    assert list(profile["column_length_profile"]) == [
+        "Transaction",
+        "Payment_Date",
+        "Amount",
+    ]

@@ -33,11 +33,10 @@ def test_build_insert_stg_sql_coalesces_into_candidate_column() -> None:
         rename_pairs={"Amount_LC": "Amount_in_LC"},
     )
 
-    assert (
-        "ISNULL(TRY_CAST(COALESCE(NULLIF(LTRIM(RTRIM([Amount_in_LC])), ''), "
-        "NULLIF(LTRIM(RTRIM([Amount_LC])), '')) AS MONEY), "
-        "CAST(0 AS MONEY)) AS [Amount_in_LC]"
-    ) in sql
+    assert "ISNULL(TRY_CAST(CASE WHEN REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(" in sql
+    assert "NULLIF(LTRIM(RTRIM([Amount_LC])), ''))" in sql
+    assert "), ',', ''), '$', '') LIKE '(%)' THEN '-'" in sql
+    assert "CAST(0 AS MONEY)) AS [Amount_in_LC]" in sql
     assert "[SourceVariant] AS [SourceVariant]" in sql
     assert "[Amount_LC]" not in sql.split("INSERT INTO stg.BSIK", maxsplit=1)[1].split(
         "SELECT", maxsplit=1

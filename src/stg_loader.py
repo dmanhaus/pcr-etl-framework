@@ -4,6 +4,7 @@ from src.audit_logger import insert_load_execution_log
 from src.csv_utils import sanitize_column_name
 from src.db_connection import get_connection
 from src.logger import get_logger
+from src.numeric_normalization import sql_numeric_normalization_expression
 
 logger = get_logger()
 RAW_METADATA_COLUMNS = {"LoadDate", "SFileName"}
@@ -187,7 +188,7 @@ def _get_latest_column_profiles(source_table: str) -> list[dict[str, str]]:
             )
             SELECT
                 c.ColumnName,
-                c.DefinedSqlType,
+                COALESCE(NULLIF(c.RecommendedSqlType, ''), c.DefinedSqlType) AS StagingSqlType,
                 c.Nullability
             FROM audit.ColumnProfileLog c
             INNER JOIN latest_run lr
@@ -335,9 +336,10 @@ def _build_select_expression(column_name: str, defined_sql_type: str) -> str:
         return f"TRY_CAST({normalized_value} AS {defined_sql_type})"
 
     if _is_numeric_type(upper_type):
+        numeric_value = sql_numeric_normalization_expression(normalized_value)
         return (
             f"ISNULL("
-            f"TRY_CAST({normalized_value} AS {defined_sql_type}), "
+            f"TRY_CAST({numeric_value} AS {defined_sql_type}), "
             f"CAST(0 AS {defined_sql_type})"
             f")"
         )

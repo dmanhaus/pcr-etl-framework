@@ -119,6 +119,7 @@ def load_csv_to_table(
     row_repair_strategy = profile_config.get("row_repair_strategy")
     max_malformed_rows = profile_config.get("max_malformed_rows", 0)
     canonicalize_headers = bool(profile_config.get("canonicalize_headers", False))
+    header_row_number = int(profile_config.get("header_row_number", 1))
 
     for source_file in source_files:
         if not source_file.exists():
@@ -145,6 +146,7 @@ def load_csv_to_table(
             chunk_size_mb=chunk_size_mb,
             row_repair_strategy=row_repair_strategy,
             max_malformed_rows=max_malformed_rows,
+            header_row_number=header_row_number,
             prefix=prefix,
         )
         prepared_inputs.extend((input_file, source_file) for input_file in input_files)
@@ -211,6 +213,7 @@ def load_csv_to_table(
                 row_repair_strategy=row_repair_strategy,
                 max_malformed_rows=max_malformed_rows,
                 canonicalize_headers=canonicalize_headers,
+                header_row_number=header_row_number,
                 load_timestamp=load_timestamp,
                 source_file_string=str(source_file),
                 run_id=run_id,
@@ -345,6 +348,7 @@ def _load_chunk_with_bcp(
     row_repair_strategy: str | None,
     max_malformed_rows: int,
     canonicalize_headers: bool,
+    header_row_number: int,
     load_timestamp: datetime,
     source_file_string: str,
     run_id: str | None,
@@ -356,14 +360,19 @@ def _load_chunk_with_bcp(
 
     def _process_reader(reader) -> tuple[int, int, int, int, Path]:
         try:
-            raw_header = trim_trailing_blank_header_columns(next(reader))
+            raw_header = trim_trailing_blank_header_columns(
+                _read_header_row(reader, header_row_number)
+            )
             header = (
                 build_canonical_column_names(raw_header)
                 if canonicalize_headers
                 else raw_header
             )
         except StopIteration as e:
-            raise ValueError(f"Raw load failed: CSV file has no data rows to load: {input_file}") from e
+            raise ValueError(
+                f"Raw load failed: CSV file does not contain header row "
+                f"{header_row_number}: {input_file}"
+            ) from e
 
         header_indexes = {column: header.index(column) for column in source_columns}
         load_timestamp_text = load_timestamp.strftime("%Y-%m-%d %H:%M:%S")
@@ -953,6 +962,7 @@ def _prepare_input_files(
     chunk_size_mb: int | float | None,
     row_repair_strategy: str | None,
     max_malformed_rows: int,
+    header_row_number: int,
     prefix: str,
 ) -> tuple[list[Path], Path | None]:
     if not has_header:
@@ -974,7 +984,7 @@ def _prepare_input_files(
         nonlocal malformed_row_count
 
         try:
-            header = next(reader)
+            header = _read_header_row(reader, header_row_number)
         except StopIteration:
             return
 
@@ -1041,6 +1051,17 @@ def _open_chunk_file(
     writer = csv.writer(chunk_handle, delimiter=delimiter)
     writer.writerow(header)
     return chunk_path, chunk_handle, writer
+
+
+def _read_header_row(reader, header_row_number: int) -> list[str]:
+    if header_row_number < 1:
+        raise ValueError("header_row_number must be at least 1.")
+
+    for row_number, row in enumerate(reader, start=1):
+        if row_number == header_row_number:
+            return row
+
+    raise StopIteration
 
 
 def _cleanup_chunk_dir(chunk_dir: Path | None) -> None:

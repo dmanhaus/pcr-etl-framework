@@ -109,7 +109,8 @@ def test_load_raw_to_staging_prefers_audited_profile_types(
     assert "[SFileName] VARCHAR(255) NOT NULL" in combined_sql
     assert "[AutoId] INT IDENTITY(1,1) NOT NULL" in combined_sql
     assert "CAST(ISNULL(NULLIF(LTRIM(RTRIM([PO-NUMBER])), ''), '') AS VARCHAR(4000)) AS [PO_NUMBER]" in combined_sql
-    assert "TRY_CAST(NULLIF(LTRIM(RTRIM([dClaimAmount])), '') AS MONEY)" in combined_sql
+    assert "TRY_CAST(CASE WHEN REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(NULLIF(LTRIM(RTRIM([dClaimAmount])), '')" in combined_sql
+    assert "), ',', ''), '$', '') LIKE '(%)' THEN '-'" in combined_sql
     assert "TRY_CAST(NULLIF(LTRIM(RTRIM([dtClaimInvoiceDate])), '') AS DATE)" in combined_sql
     assert "[LoadDate] AS [LoadDate]" in combined_sql
     assert "[SFileName] AS [SFileName]" in combined_sql
